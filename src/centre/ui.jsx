@@ -7,7 +7,7 @@ let reauth = null, onExpired = () => {};
 export const wire = (r, x) => { reauth = r; onExpired = x; };
 export async function api(route, body, retry) {
   let r, j;
-  try { r = await fetch('/api/centre?c=' + route.replace('?', '&'), { method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', headers: { 'X-Centre': '1', ...(/^(state|login|setup)$/.test(route) ? { 'X-Cle': location.pathname.split('/')[2] || '' } : {}), 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }); j = await r.json(); }
+  try { r = await fetch('/api/centre?c=' + route.replace('?', '&'), { method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', headers: { 'X-Centre': '1', 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }); j = await r.json(); }
   catch (e) { throw new Error('Connexion impossible. Vérifiez votre réseau puis réessayez.'); }
   if (r.ok) return j;
   if (j.code === 'reauth' && reauth && !retry && await reauth()) return api(route, body, true);

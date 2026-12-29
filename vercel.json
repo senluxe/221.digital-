@@ -5,8 +5,8 @@
   "trailingSlash": false,
   "rewrites": [
     {
-      "source": "/x/:cle",
-      "destination": "/api/centre?c=page&k=:cle"
+      "source": "/admin",
+      "destination": "/api/centre?c=page"
     },
     {
       "source": "/boutique",

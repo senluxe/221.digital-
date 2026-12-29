@@ -50,34 +50,6 @@ var require_db = __commonJS({
   }
 });
 
-// lib/centre/totp.js
-var require_totp = __commonJS({
-  "lib/centre/totp.js"(exports, module) {
-    "use strict";
-    var crypto = __require("node:crypto"), B32 = [...Array(26).keys()].map((i) => String.fromCharCode(65 + i)).join("") + "234567", newTotp = () => Array.from(crypto.randomBytes(32), (b) => B32[b & 31]).join("");
-    function unb32(s) {
-      let bits = 0, v = 0, out = [];
-      for (let c of s)
-        v = v << 5 | B32.indexOf(c), bits += 5, bits >= 8 && (bits -= 8, out.push(v >>> bits & 255));
-      return Buffer.from(out);
-    }
-    function totpAt(key, step) {
-      let b = Buffer.alloc(8);
-      b.writeBigUInt64BE(BigInt(step));
-      let h = crypto.createHmac("sha1", unb32(key)).update(b).digest(), o = h[19] & 15;
-      return String((h.readUInt32BE(o) & 2147483647) % 1e6).padStart(6, "0");
-    }
-    function totpOk(key, code, now = Date.now()) {
-      let c = String(code || "").replace(/\s/g, "");
-      if (!/^\d{6}$/.test(c)) return !1;
-      let s = Math.floor(now / 3e4);
-      return [s, s - 1, s + 1].some((x) => crypto.timingSafeEqual(Buffer.from(totpAt(key, x)), Buffer.from(c)));
-    }
-    var totpUri = (key, name) => `otpauth://totp/${encodeURIComponent("221 Digital:" + name)}?${new URLSearchParams({ secret: key, issuer: "221 Digital" }).toString().replace(/\+/g, "%20")}`;
-    module.exports = { newTotp, totpAt, totpOk, totpUri };
-  }
-});
-
 // lib/centre/auth.js
 var require_auth = __commonJS({
   "lib/centre/auth.js"(exports, module) {
@@ -102,7 +74,11 @@ var require_auth = __commonJS({
       let c = String(code || "");
       return c.length < min ? `Le code doit contenir au moins ${min} caract\xE8res.` : c.length > 200 ? "Code trop long." : new Set(c).size < 5 ? "Code trop simple." : "";
     }
-    var { newTotp, totpAt, totpOk, totpUri } = require_totp(), ipOf = (req) => String(req.headers["x-vercel-forwarded-for"] || req.headers["x-real-ip"] || String(req.headers["x-forwarded-for"] || "").split(",")[0] || req.socket && req.socket.remoteAddress || "").split(",")[0].trim().slice(0, 60), uaOf = (req) => String(req.headers["user-agent"] || "").slice(0, 200);
+    function weakAdmin(code) {
+      let c = String(code || ""), w = weak(c, 12);
+      return w || (!/\p{L}/u.test(c) || !/\d/.test(c) ? "M\xE9langez des lettres et des chiffres." : /221\W*digital|azerty|qwerty|password|motdepasse|12345/i.test(c) ? "Ce code est trop facile \xE0 deviner." : "");
+    }
+    var ipOf = (req) => String(req.headers["x-vercel-forwarded-for"] || req.headers["x-real-ip"] || String(req.headers["x-forwarded-for"] || "").split(",")[0] || req.socket && req.socket.remoteAddress || "").split(",")[0].trim().slice(0, 60), uaOf = (req) => String(req.headers["user-agent"] || "").slice(0, 200);
     function cookies(req) {
       let o = {};
       return String(req.headers.cookie || "").split(";").forEach((p) => {
@@ -127,36 +103,22 @@ var require_auth = __commonJS({
       let t = token(), exp = new Date(Date.now() + a.session_hours * 36e5);
       await D.ins("cc_admin_sessions", { admin_id: a.id, token_hash: sha(t), ip: ipOf(req), ua: uaOf(req), expires_at: exp.toISOString() }), setCookie(res, C_ADMIN, t, a.session_hours * 3600, "Strict");
     }
-    async function checkSecond(a, otp) {
-      if (!a.totp_enabled) return;
-      if (!otp) throw D.fail(401, "Saisissez le code \xE0 6 chiffres de votre application.", "otp");
-      let secret = await D.rpc("cc_vault_get", { p_id: a.totp_vault });
-      if (secret && totpOk(secret, otp)) return;
-      let h = sha(String(otp).trim().toUpperCase());
-      if ((a.recovery || []).includes(h)) {
-        await D.upd("cc_admins", { id: a.id }, { recovery: a.recovery.filter((x) => x !== h) });
-        return;
-      }
-      throw D.fail(401, "Code de v\xE9rification incorrect.", "otp_bad");
+    var ME = "administrateur";
+    async function slow() {
+      (await D.q("cc_logins", `scope=eq.admin&ok=eq.false&created_at=gte.${new Date(Date.now() - 9e5).toISOString()}&select=id&limit=60`)).length >= 60 && await new Promise((r) => setTimeout(r, 3e3));
     }
     async function loginAdmin(req, res, b) {
-      let id = String(b.identifier || "").trim().toLowerCase().slice(0, 60);
-      await guard("admin", id, req);
+      await guard("admin", ME, req), await slow();
       let a = await admin();
-      if (!(verifyCode(b.code || "", a ? a.code_hash : DUMMY) && a && a.identifier === id))
-        throw await log("admin", req, !1, id, null, "identifiants"), D.fail(401, "Identifiant ou code incorrect.", "bad");
-      try {
-        await checkSecond(a, b.otp);
-      } catch (e) {
-        throw e.code === "otp_bad" && await log("admin", req, !1, id, null, "second facteur"), e;
-      }
-      return await openAdmin(req, res, a), await log("admin", req, !0, id, null, "connexion"), a;
+      if (!(verifyCode(b.code || "", a ? a.code_hash : DUMMY) && a))
+        throw await log("admin", req, !1, ME, null, "code incorrect"), D.fail(401, "Code incorrect.", "bad");
+      return await openAdmin(req, res, a), await log("admin", req, !0, ME, null, "connexion"), a;
     }
     async function adminSession(req) {
       let t = cookies(req)[C_ADMIN];
       if (!t || t.length !== 43) return null;
       let s = await D.one("cc_admin_sessions", { token_hash: sha(t) });
-      return !s || s.revoked_at || new Date(s.expires_at) <= /* @__PURE__ */ new Date() || Date.now() - new Date(s.last_seen) > 2 * 36e5 ? null : (Date.now() - new Date(s.last_seen) > 6e4 && await D.upd("cc_admin_sessions", { id: s.id }, { last_seen: (/* @__PURE__ */ new Date()).toISOString() }), s);
+      return !s || s.revoked_at || new Date(s.expires_at) <= /* @__PURE__ */ new Date() ? null : (Date.now() - new Date(s.last_seen) > 6e4 && await D.upd("cc_admin_sessions", { id: s.id }, { last_seen: (/* @__PURE__ */ new Date()).toISOString() }), s);
     }
     function sameOrigin(req) {
       if (req.headers["x-centre"] !== "1") throw D.fail(403, "Requ\xEAte refus\xE9e.", "csrf");
@@ -173,7 +135,7 @@ var require_auth = __commonJS({
     var fresh = (s) => {
       if (Date.now() - new Date(s.reauth_at) > 6e5) throw D.fail(403, "Confirmez votre code pour cette action sensible.", "reauth");
     };
-    module.exports = { sha, token, hashCode, verifyCode, genCode, weak, newTotp, totpAt, totpOk, totpUri, ipOf, uaOf, cookies, setCookie, guard, log, admin, openAdmin, checkSecond, loginAdmin, adminSession, sameOrigin, fresh, C_ADMIN, C_SHOP, DUMMY };
+    module.exports = { sha, token, hashCode, verifyCode, genCode, weak, weakAdmin, ME, slow, ipOf, uaOf, cookies, setCookie, guard, log, admin, openAdmin, loginAdmin, adminSession, sameOrigin, fresh, C_ADMIN, C_SHOP, DUMMY };
   }
 });
 
@@ -187,8 +149,8 @@ var require_alerts = __commonJS({
       return rows.length && await D.ins("cc_emails", rows, "dedupe"), rows.length;
     }
     var link = async (shop) => {
-      let [g, p] = await Promise.all([D.one("cc_settings", { key: "gate" }), D.one("cc_settings", { key: "platform" })]);
-      return (p && p.value.url || "https://www.221.digital") + "/x/" + (g && g.value.path || "") + (shop ? "#/boutique/" + shop.id + "/sante" : "#/sante");
+      let p = await D.one("cc_settings", { key: "platform" });
+      return (p && p.value.url || "https://www.221.digital") + "/admin?=1" + (shop ? "#/boutique/" + shop.id + "/sante" : "#/sante");
     };
     async function open(shop, target, part, feature, error, severity) {
       let r = await D.rpc("cc_incident_open", { p_project: shop ? shop.id : null, p_target: target, p_part: part, p_feature: feature, p_error: error, p_severity: severity });
@@ -800,11 +762,6 @@ var require_centre = __commonJS({
       for (let r of rows) s[r.key] && Object.assign(s[r.key], r.value);
       return s;
     }
-    var gate = async () => (await D.one("cc_settings", { key: "gate" }) || { value: {} }).value.path || "";
-    async function knock(k) {
-      let g = Buffer.from(await gate()), v = Buffer.from(String(k || ""));
-      if (!g.length || g.length !== v.length || !crypto.timingSafeEqual(g, v)) throw fail(404, "Page introuvable.", "nf");
-    }
     var HEX = /^#[0-9a-f]{6}$/i;
     function design(d) {
       d = d || {};
@@ -837,7 +794,7 @@ var require_centre = __commonJS({
       let t = Date.now(), s = Object.values(ses && ses.data.sessions || {}).filter((x) => x.exp > t);
       return { available: !0, days: hits && hits.data.days || {}, sessions: s.map((x) => ({ created: x.created, last: x.last, exp: x.exp, ua: x.ua, role: x.role })), events: (lg && lg.data.events || []).slice(0, 30).map((x) => ({ t: x.t, ok: x.ok, ua: x.ua, note: x.note })) };
     }
-    var SHOP_LIST = "select=id,slug,name,owner_name,email,phone,username,has_code,access_status,site_url,manager_url,status,plan,price_xof,period,start_date,next_due,days_left,created_on,created_at,sub_status,last_paid,paid_total,paid_count,late_amount,online,last_login,last_seen,health,secrets,widget_seen,open_incidents,settings,github_owner,github_repo,db_kind,vercel_project&order=created_at.desc&limit=1000", admin = {
+    var SHOP_LIST = "select=id,slug,name,owner_name,email,phone,username,has_code,access_set_at,access_status,site_url,manager_url,status,plan,price_xof,period,start_date,next_due,days_left,created_on,created_at,sub_status,last_paid,paid_total,paid_count,late_amount,online,last_login,last_seen,health,secrets,widget_seen,open_incidents,settings,github_owner,github_repo,db_kind,vercel_project&order=created_at.desc&limit=1000", admin = {
       "GET boot": async () => {
         let [shops, st, plans, dash, pl, lock] = await Promise.all([D.q("cc_shops", SHOP_LIST), settings(), D.q("plans", "select=id,name,price_month_xof,price_year_xof&active=is.true&order=sort").catch(() => []), D.rpc("cc_dashboard"), D.q("cc_checks", "project_id=is.null&order=created_at.desc&limit=1"), M.globalLock()]);
         return { shops, settings: st, plans, dash, platform: pl[0] || null, lock, production: process.env.VERCEL_ENV === "production" };
@@ -927,12 +884,16 @@ var require_centre = __commonJS({
       },
       "POST shop/code": async (c) => {
         A.fresh(c.session);
-        let s = await shopById(c.body.id), code = String(c.body.code || "").trim();
+        let s = await shopById(c.body.id);
+        if (c.body.username !== void 0 && c.body.username !== s.username) throw fail(409, "Ce compte ne correspond pas \xE0 la boutique choisie. Rouvrez la fen\xEAtre.");
+        let code = String(c.body.code || "").trim();
         if (code) {
           let w = A.weak(code, 8);
           if (w) throw fail(400, w);
         } else code = A.genCode();
-        return await D.upd("cc_projects", { id: s.id }, { access_hash: A.hashCode(code), access_set_at: now(), updated_at: now() }), await D.upd("cc_client_sessions", `project_id=eq.${s.id}&revoked_at=is.null`, { revoked_at: now() }), await c.audit("acces.code_reinitialise", s), { code };
+        await D.upd("cc_projects", { id: s.id }, { access_hash: A.hashCode(code), access_set_at: now(), updated_at: now() });
+        let closed = (await D.upd("cc_client_sessions", `project_id=eq.${s.id}&revoked_at=is.null&ended_at=is.null`, { revoked_at: now() })).length;
+        return await c.audit("acces.code_reinitialise", s, { gestionnaire: s.username, sessions_fermees: closed }), { code, closed };
       },
       "POST shop/access": async (c) => {
         let s = await shopById(c.body.id), st = pick(c.body.status, ["active", "blocked"], "Acc\xE8s");
@@ -1154,12 +1115,6 @@ S\u2019il vous parvient, les alertes sont pr\xEAtes.` });
         }
         return await D.up("cc_settings", { key: k, value: v, updated_at: now() }, "key"), await c.audit("parametres.modifies", null, { rubrique: k }), { settings: await settings() };
       },
-      "POST gate/renew": async (c) => {
-        A.fresh(c.session);
-        let path = crypto.randomBytes(12).toString("base64url").replace(/[-_]/g, "k");
-        return await D.up("cc_settings", { key: "gate", value: { path }, updated_at: now() }, "key"), await c.audit("admin.adresse_renouvelee"), { path };
-      },
-      "GET gate": async () => ({ path: await gate() }),
       "GET system": async (c) => {
         let t = Date.now();
         return await D.q("cc_settings", "limit=1&select=key"), { env: process.env.VERCEL_ENV || "local", region: process.env.VERCEL_REGION || "", commit: (process.env.VERCEL_GIT_COMMIT_SHA || "").slice(0, 7), branch: process.env.VERCEL_GIT_COMMIT_REF || "", db_ms: Date.now() - t, runs: await D.q("cc_runs", "order=started_at.desc&limit=12"), host: c.req.headers.host };
@@ -1167,7 +1122,7 @@ S\u2019il vous parvient, les alertes sont pr\xEAtes.` });
       "GET manager221": async () => ({ legacy: await legacy().catch(() => ({ available: !1 })) }),
       "GET security": async (c) => {
         let [sessions, logins, client2, a] = await Promise.all([D.q("cc_admin_sessions", "select=id,ip,ua,created_at,last_seen,expires_at,revoked_at&order=last_seen.desc&limit=30"), D.q("cc_logins", "order=created_at.desc&limit=300"), D.q("cc_client_sessions", `parent=is.null&revoked_at=is.null&ended_at=is.null&expires_at=gt.${now()}&select=id,project_id,ip,ua,created_at,last_seen&order=last_seen.desc&limit=200`), A.admin()]);
-        return { sessions, current: c.session.id, logins, client: client2, me: { identifier: a.identifier, totp: a.totp_enabled, hours: a.session_hours, recovery: a.recovery.length, updated_at: a.updated_at } };
+        return { sessions, current: c.session.id, logins, client: client2, me: { identifier: a.identifier, hours: a.session_hours, updated_at: a.updated_at } };
       },
       "POST session/revoke": async (c) => {
         let t = pick(c.body.scope, ["admin", "client"], "Type");
@@ -1179,40 +1134,20 @@ S\u2019il vous parvient, les alertes sont pr\xEAtes.` });
         return await c.audit("session.revoquee", null, { type: t }), {};
       },
       "POST me/code": async (c) => {
-        let a = await A.admin();
-        if (await A.guard("admin", a.identifier, c.req), !A.verifyCode(c.body.old || "", a.code_hash))
-          throw await A.log("admin", c.req, !1, a.identifier, null, "changement de code"), fail(401, "Code actuel incorrect.");
-        let w = A.weak(c.body.code, 12);
+        let a = await A.admin(), b = c.body;
+        if (await A.guard("admin", A.ME, c.req), !A.verifyCode(b.old || "", a.code_hash))
+          throw await A.log("admin", c.req, !1, A.ME, null, "changement de code"), fail(401, "Code actuel incorrect.");
+        if (b.confirm !== b.code) throw fail(400, "Les deux nouveaux codes ne sont pas identiques.");
+        let w = A.weakAdmin(b.code);
         if (w) throw fail(400, w);
-        if (c.body.code === c.body.old) throw fail(400, "Choisissez un code diff\xE9rent.");
-        return await D.upd("cc_admins", { id: a.id }, { code_hash: A.hashCode(c.body.code), updated_at: now() }), await D.upd("cc_admin_sessions", `id=neq.${c.session.id}&revoked_at=is.null`, { revoked_at: now() }), await c.audit("admin.code_modifie"), {};
+        if (b.code === b.old) throw fail(400, "Choisissez un code diff\xE9rent de l\u2019actuel.");
+        await D.upd("cc_admins", { id: a.id }, { code_hash: A.hashCode(b.code), updated_at: now() });
+        let closed = 0;
+        return b.others !== !1 && (closed = (await D.upd("cc_admin_sessions", `id=neq.${c.session.id}&revoked_at=is.null`, { revoked_at: now() })).length), await c.audit("admin.code_modifie", null, { sessions_fermees: closed }), { closed };
       },
-      "POST me/profile": async (c) => {
-        A.fresh(c.session);
-        let a = await A.admin(), i = str(c.body.identifier, 40, "Identifiant", 3).toLowerCase();
-        if (!/^[a-z0-9._-]{3,40}$/.test(i)) throw fail(400, "Identifiant : lettres, chiffres, point ou tiret.");
-        return await D.upd("cc_admins", { id: a.id }, { identifier: i, session_hours: int(c.body.hours, 1, 72, "Dur\xE9e de session"), updated_at: now() }), await c.audit("admin.profil_modifie"), {};
-      },
-      "POST me/totp/start": async (c) => {
-        A.fresh(c.session);
-        let a = await A.admin();
-        if (a.totp_enabled) throw fail(400, "D\xE9j\xE0 activ\xE9e.");
-        let s = A.newTotp(), v = await D.rpc("cc_vault_put", { p_old: a.totp_vault, p_name: "cc:totp", p_value: s });
-        return await D.upd("cc_admins", { id: a.id }, { totp_vault: v }), { secret: s, uri: A.totpUri(s, a.identifier) };
-      },
-      "POST me/totp/confirm": async (c) => {
-        A.fresh(c.session);
-        let a = await A.admin();
-        if (a.totp_enabled || !a.totp_vault) throw fail(400, "Recommencez l\u2019activation.");
-        if (!A.totpOk(await D.rpc("cc_vault_get", { p_id: a.totp_vault }), c.body.code)) throw fail(400, "Code incorrect : v\xE9rifiez l\u2019heure de votre t\xE9l\xE9phone.");
-        let codes = Array.from({ length: 8 }, () => A.genCode(2));
-        return await D.upd("cc_admins", { id: a.id }, { totp_enabled: !0, recovery: codes.map(A.sha), updated_at: now() }), await c.audit("admin.2fa_activee"), { recovery: codes };
-      },
-      "POST me/totp/disable": async (c) => {
-        let a = await A.admin();
-        if (await A.guard("admin", a.identifier, c.req), !A.verifyCode(c.body.code || "", a.code_hash))
-          throw await A.log("admin", c.req, !1, a.identifier, null, "d\xE9sactivation 2FA"), fail(401, "Code incorrect.");
-        return await A.checkSecond(a, c.body.otp), a.totp_vault && await D.rpc("cc_vault_del", { p_id: a.totp_vault }), await D.upd("cc_admins", { id: a.id }, { totp_enabled: !1, totp_vault: null, recovery: [], updated_at: now() }), await c.audit("admin.2fa_desactivee"), {};
+      "POST me/session": async (c) => {
+        let a = await A.admin(), days = int(c.body.days, 1, 90, "Dur\xE9e de session"), exp = new Date(Date.now() + days * 864e5);
+        return await D.upd("cc_admins", { id: a.id }, { session_hours: days * 24, updated_at: now() }), await D.upd("cc_admin_sessions", { id: c.session.id }, { expires_at: exp.toISOString() }), A.setCookie(c.res, A.C_ADMIN, A.cookies(c.req)[A.C_ADMIN], days * 86400, "Strict"), await c.audit("admin.duree_session", null, { nom: days + " jours" }), { days };
       }
     };
     async function runShops(list, until) {
@@ -1423,16 +1358,8 @@ S\u2019il vous parvient, les alertes sont pr\xEAtes.` });
           if (!o || !originsOf(p).includes(o)) throw fail(403, "Ce site n\u2019est pas autoris\xE9 pour cette boutique.", "origin");
           return res.setHeader("Access-Control-Allow-Origin", o), send(res, 200, { ok: !0, ...await widget[name]({ req, res, body: b2 }, p) });
         }
-        if (route === "page") {
-          let ok = !0;
-          try {
-            await knock(u.searchParams.get("k"));
-          } catch (e) {
-            if (e.status !== 404) throw e;
-            ok = !1;
-          }
-          return res.statusCode = ok ? 200 : 404, res.setHeader("Content-Type", "text/html; charset=utf-8"), res.setHeader("Cache-Control", "no-store"), res.setHeader("X-Robots-Tag", "noindex, nofollow"), res.setHeader("Content-Security-Policy", P.CSP), res.setHeader("X-Frame-Options", "DENY"), res.setHeader("Referrer-Policy", "no-referrer"), res.setHeader("X-Content-Type-Options", "nosniff"), res.end(ok ? P.HTML : '<!DOCTYPE html><meta charset="utf-8"><title>Page introuvable</title><p>Page introuvable.</p>');
-        }
+        if (route === "page")
+          return res.statusCode = 200, res.setHeader("Content-Type", "text/html; charset=utf-8"), res.setHeader("Cache-Control", "no-store"), res.setHeader("X-Robots-Tag", "noindex, nofollow"), res.setHeader("Content-Security-Policy", P.CSP), res.setHeader("X-Frame-Options", "DENY"), res.setHeader("Referrer-Policy", "no-referrer"), res.setHeader("X-Content-Type-Options", "nosniff"), res.end(P.HTML);
         if (route === "cron") {
           if (req.method !== "POST" || !await D.rpc("cc_cron_ok", { p_key: String(req.headers["x-tache"] || "") })) throw fail(401, "Non autoris\xE9.");
           return send(res, 200, { ok: !0, ...await work() });
@@ -1445,23 +1372,23 @@ S\u2019il vous parvient, les alertes sont pr\xEAtes.` });
           if (!Object.hasOwn(client, k2)) throw fail(404, "Route inconnue.");
           return send(res, 200, { ok: !0, ...await client[k2]({ req, res, body: b, cookie: A.cookies(req)[A.C_SHOP] }) });
         }
-        if ((route === "state" || route === "setup" || route === "login") && await knock(req.headers["x-cle"]), route === "state") {
+        if (route === "state") {
           let a = await A.admin(), s = await A.adminSession(req);
           return send(res, 200, { ok: !0, setup: !a, ready: !!a, logged: !!s, identifier: s && a ? a.identifier : null });
         }
         if (route === "setup" && req.method === "POST") {
-          if (await A.admin()) throw fail(403, "Le compte propri\xE9taire existe d\xE9j\xE0.");
-          await A.guard("admin", "premiere-ouverture", req);
+          if (await A.admin()) throw fail(403, "Votre acc\xE8s existe d\xE9j\xE0.", "exists");
+          await A.guard("admin", A.ME, req), await A.slow();
           let f = await D.one("cc_settings", { key: "first" }), h = Buffer.from(A.sha(String(b.first || "").trim().toUpperCase())), w0 = Buffer.from(f && f.value.hash || "".padEnd(64, "0"));
           if (!f || h.length !== w0.length || !crypto.timingSafeEqual(h, w0) || new Date(f.value.until) < /* @__PURE__ */ new Date())
-            throw await A.log("admin", req, !1, "premiere-ouverture", null, "code temporaire"), fail(401, "Code temporaire incorrect ou expir\xE9.");
-          let i = String(b.identifier || "").trim().toLowerCase();
-          if (!/^[a-z0-9._-]{3,40}$/.test(i)) throw fail(400, "Identifiant : 3 \xE0 40 lettres, chiffres, point ou tiret.");
-          let w = A.weak(b.code, 12);
+            throw await A.log("admin", req, !1, A.ME, null, "code temporaire"), fail(401, "Code incorrect ou expir\xE9.", "bad");
+          if (!b.code) return send(res, 200, { ok: !0, choose: !0 });
+          if (b.confirm !== b.code) throw fail(400, "Les deux codes ne sont pas identiques.");
+          let w = A.weakAdmin(b.code);
           if (w) throw fail(400, w);
           if (A.sha(String(b.code).trim().toUpperCase()) === f.value.hash) throw fail(400, "Choisissez un code diff\xE9rent du code temporaire.");
-          let [a] = await D.ins("cc_admins", { identifier: i, code_hash: A.hashCode(b.code) });
-          return await D.del("cc_settings", { key: "first" }), await A.openAdmin(req, res, a), await D.ins("cc_audit", { actor: i, action: "admin.cree", ip: A.ipOf(req) }), send(res, 200, { ok: !0 });
+          let [a] = await D.ins("cc_admins", { identifier: A.ME, code_hash: A.hashCode(b.code) });
+          return await D.del("cc_settings", { key: "first" }), await A.openAdmin(req, res, a), await A.log("admin", req, !0, A.ME, null, "premi\xE8re connexion"), await D.ins("cc_audit", { actor: A.ME, action: "admin.cree", ip: A.ipOf(req) }), send(res, 200, { ok: !0 });
         }
         if (route === "login" && req.method === "POST") {
           try {
@@ -1484,8 +1411,8 @@ L\u2019acc\xE8s est bloqu\xE9 15 minutes pour cette adresse.`, dedupe: k2 }), aw
           return await D.upd("cc_admin_sessions", { id: session.id }, { revoked_at: now() }), A.setCookie(res, A.C_ADMIN, "", 0, "Strict"), send(res, 200, { ok: !0 });
         if (route === "reauth" && req.method === "POST") {
           let a = await A.admin();
-          if (await A.guard("admin", a.identifier, req), !A.verifyCode(b.code || "", a.code_hash))
-            throw await A.log("admin", req, !1, a.identifier, null, "confirmation"), fail(401, "Code incorrect.");
+          if (await A.guard("admin", A.ME, req), !A.verifyCode(b.code || "", a.code_hash))
+            throw await A.log("admin", req, !1, A.ME, null, "confirmation"), fail(401, "Code incorrect.");
           return await D.upd("cc_admin_sessions", { id: session.id }, { reauth_at: now() }), send(res, 200, { ok: !0 });
         }
         let k = req.method + " " + route;
@@ -1508,7 +1435,7 @@ var require_essais = __commonJS({
   "tests/preproduction/essais.js"(exports, module) {
     "use strict";
     var crypto = __require("node:crypto"), assert = __require("node:assert"), api = require_centre(), H = require_health();
-    function appel(route, body, cookies, key) {
+    function appel(route, body, cookies) {
       return new Promise((done, ko) => {
         let h = {}, t = body === void 0 ? void 0 : JSON.stringify(body), res = { statusCode: 200, headersSent: !1, setHeader(k, v) {
           h[k.toLowerCase()] = v;
@@ -1520,7 +1447,7 @@ var require_essais = __commonJS({
           }
           done({ ...j, status: res.statusCode, set: [].concat(h["set-cookie"] || []) });
         } };
-        Promise.resolve(api({ method: t === void 0 ? "GET" : "POST", url: "/api/centre?c=" + route.replace("?", "&"), headers: { host: "essais.local", "x-centre": "1", "x-cle": key, cookie: cookies, "content-type": "application/json", "x-real-ip": "192.0.2.10", "user-agent": "Essais" }, socket: { remoteAddress: "192.0.2.10" }, body: t === void 0 ? void 0 : JSON.parse(t) }, res)).catch(ko);
+        Promise.resolve(api({ method: t === void 0 ? "GET" : "POST", url: "/api/centre?c=" + route.replace("?", "&"), headers: { host: "essais.local", "x-centre": "1", cookie: cookies, "content-type": "application/json", "x-real-ip": "192.0.2.10", "user-agent": "Essais" }, socket: { remoteAddress: "192.0.2.10" }, body: t === void 0 ? void 0 : JSON.parse(t) }, res)).catch(ko);
       });
     }
     module.exports.essais = async function(sql, files, ref) {
@@ -1540,10 +1467,10 @@ var require_essais = __commonJS({
       };
       try {
         await wipe();
-        let [{ value }] = await sql`select value from public.cc_settings where key = 'gate'`, [{ cc_first_code: first }] = await sql`select public.cc_first_code()`, code = crypto.randomBytes(12).toString("hex") + "Aa1!", day = (d) => new Date(Date.now() + d * 864e5).toISOString().slice(0, 10), rid = () => crypto.randomUUID(), jar = (key = value.path) => {
+        let [{ cc_first_code: first }] = await sql`select public.cc_first_code()`, code = crypto.randomBytes(12).toString("hex") + "Aa1!", day = (d) => new Date(Date.now() + d * 864e5).toISOString().slice(0, 10), rid = () => crypto.randomUUID(), jar = () => {
           let c = {};
           return async (route, b2) => {
-            let r = last = await appel(route, b2, Object.entries(c).map((x) => x.join("=")).join("; "), key);
+            let r = last = await appel(route, b2, Object.entries(c).map((x) => x.join("=")).join("; "));
             for (let k of r.set) {
               let [m, v] = k.split(";")[0].split("=");
               c[m] = v;
@@ -1551,7 +1478,9 @@ var require_essais = __commonJS({
             return r;
           };
         }, a = jar();
-        ok("adresse priv\xE9e exig\xE9e", (await jar("x")("state")).status === 404), ok("premi\xE8re ouverture par code temporaire", (await a("setup", { first, identifier: "essai", code })).status === 200), ok("code temporaire \xE0 usage unique", (await jar()("setup", { first, identifier: "autre", code })).status === 403);
+        ok("code temporaire accept\xE9 puis code personnel choisi", (await a("setup", { first })).choose && (await a("setup", { first, code, confirm: code })).status === 200), ok("code temporaire \xE0 usage unique", (await jar()("setup", { first, code, confirm: code })).status === 403), ok("mauvais code refus\xE9", (await jar()("login", { code: "Mauvais-code-1" })).status === 401);
+        let d2 = jar();
+        ok("connexion par un seul code", (await d2("login", { code })).status === 200 && (await d2("boot")).status === 200);
         let s = await a("shop/save", { name: "Essai pr\xE9production", price_xof: 5e3, next_due: day(-3), site_url: "https://www.221.digital", manager_url: "https://www.221.digital/gestionnaire", github_repo: "https://github.com/senluxe/221.digital-", db_kind: "supabase", db_url: process.env.SUPABASE_URL, settings: {}, secrets: { database: process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY } });
         ok("cr\xE9ation d\u2019une boutique" + (s.error ? " " + s.error : ""), s.status === 200);
         let id = s.shop.id;
@@ -1578,8 +1507,14 @@ var require_essais = __commonJS({
           let g = await a("file/sign", { project_id: id, name: "essai.png", mime: "image/png", size: 5 }), r = await fetch(g.upload, { method: "PUT", headers: { "Content-Type": "image/png" }, body: "essai" });
           ok("document envoy\xE9", r.ok && (await a("file/done", { id: g.file.id })).status === 200), await a("file/delete", { id: g.file.id });
         }
+        let n1 = await a("shop/code", { id, username: s.shop.username });
+        ok("code du gestionnaire chang\xE9, session ferm\xE9e", n1.status === 200 && (await cl("c/me")).status === 401), ok("ancien code du gestionnaire refus\xE9", (await cl("c/login", { shop: "Essai pr\xE9production", code: s.code })).status === 401), ok("nouveau code du gestionnaire accept\xE9", (await cl("c/login", { shop: "Essai pr\xE9production", code: n1.code })).status === 200), ok("mauvais compte refus\xE9", (await a("shop/code", { id, username: "autre" })).status === 409);
+        let c3 = code + "Z9";
+        ok("mon code chang\xE9, autre session ferm\xE9e", (await a("me/code", { old: code, code: c3, confirm: c3 })).closed >= 1 && (await d2("boot")).status === 401), ok("mon ancien code refus\xE9", (await jar()("login", { code })).status === 401), ok("le code du gestionnaire n\u2019a pas boug\xE9", (await jar()("c/login", { shop: "Essai pr\xE9production", code: n1.code })).status === 200);
+        let [w] = await sql`select count(*)::int n from public.cc_audit where detail::text like ${"%" + n1.code + "%"}`;
+        ok("code absent du journal", w.n === 0);
         let b = jar();
-        ok("donn\xE9es conserv\xE9es apr\xE8s une nouvelle connexion", (await b("login", { identifier: "essai", code })).status === 200 && (await b("boot")).shops.length === 1);
+        ok("donn\xE9es conserv\xE9es apr\xE8s une nouvelle connexion", (await b("login", { code: c3 })).status === 200 && (await b("boot")).shops.length === 1);
         for (let t of ["cc_projects", "cc_settings", "cc_admins", "cc_emails"]) {
           let r = await fetch(process.env.SUPABASE_URL + "/rest/v1/" + t + "?limit=1", { headers: { apikey: process.env.SUPABASE_ANON_KEY } });
           ok("cl\xE9 publique refus\xE9e : " + t, [401, 403, 404].includes(r.status));
@@ -1916,11 +1851,22 @@ insert into public.cc_templates (name, category, title, body, design, builtin) v
   }
 });
 
+// supabase/centre/004_connexion_un_code.sql
+var require_connexion_un_code = __commonJS({
+  "supabase/centre/004_connexion_un_code.sql"(exports, module) {
+    module.exports = `-- Connexion par un seul code et session durable (r\xE9glable de 1 \xE0 90 jours).
+alter table public.cc_admins drop constraint cc_admins_session_hours_check;
+alter table public.cc_admins add constraint cc_admins_session_hours_check check (session_hours between 1 and 2160), alter column session_hours set default 720, alter column identifier set default 'administrateur';
+delete from public.cc_settings where key = 'gate';
+`;
+  }
+});
+
 // tests/preproduction/entree.js
 var require_entree = __commonJS({
   "tests/preproduction/entree.js"(exports, module) {
     var { essais } = require_essais();
-    module.exports.lancer = (sql, ref) => essais(sql, [["001_centre.sql", require_centre2()], ["002_alertes_communication.sql", require_alertes_communication()]], ref);
+    module.exports.lancer = (sql, ref) => essais(sql, [["001_centre.sql", require_centre2()], ["002_alertes_communication.sql", require_alertes_communication()], ["004_connexion_un_code.sql", require_connexion_un_code()]], ref);
   }
 });
 export default require_entree();

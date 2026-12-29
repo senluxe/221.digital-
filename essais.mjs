@@ -355,11 +355,37 @@ var require_health = __commonJS({
       }
       return { r, u, ms: Date.now() - t };
     }
+    var HOME = "https://www.221.digital";
+    function embeddable(h, href) {
+      let same = new URL(href).origin === HOME, csp = /frame-ancestors([^;]*)/i.exec(h.get("content-security-policy") || "");
+      if (csp) return csp[1].trim().split(/\s+/).some((x2) => x2 === "*" || x2 === "https:" || x2 === HOME || x2 === "www.221.digital" || x2 === "https://*.221.digital" || x2 === "'self'" && same);
+      let x = (h.get("x-frame-options") || "").toUpperCase();
+      return !x || x.includes("SAMEORIGIN") && same;
+    }
+    async function canEmbed(href) {
+      try {
+        let x = await page(href, 5e3);
+        return x.r.body && x.r.body.cancel && x.r.body.cancel().catch(() => {
+        }), embeddable(x.r.headers, x.u.href);
+      } catch {
+        return null;
+      }
+    }
+    var ogImage = (t, u) => {
+      let m = /<meta[^>]+(?:property|name)=["'](?:og|twitter):image["'][^>]*>/i.exec(t || ""), c = m && /content=["']([^"']+)/i.exec(m[0]);
+      if (!c) return "";
+      try {
+        let x = new URL(c[1].replace(/&amp;/g, "&"), u);
+        return x.protocol === "https:" ? x.href.slice(0, 600) : "";
+      } catch {
+        return "";
+      }
+    };
     async function domain(p) {
       if (!p.site_url) return sum([P("site", "Site accessible", "none", "Adresse du site absente")]);
       let data = {}, host = new URL(p.site_url).hostname, a = await part("site", "Site accessible", async () => {
         let x = await page(p.site_url);
-        return host = x.u.hostname, data.http = x.r.status, data.ms = x.ms, x.r.status < 400 || x.r.status === 401 ? "Le site r\xE9pond" : P("site", "Site accessible", "bad", code(x.r.status));
+        return host = x.u.hostname, data.http = x.r.status, data.ms = x.ms, x.r.ok && /html/.test(x.r.headers.get("content-type") || "") && (data.image = ogImage((await x.r.text().catch(() => "")).slice(0, 2e5), x.u)), x.r.status < 400 || x.r.status === 401 ? "Le site r\xE9pond" : P("site", "Site accessible", "bad", code(x.r.status));
       }, "critical"), [c, g] = await Promise.all([
         part("ssl", "Certificat de s\xE9curit\xE9", async () => {
           let c2;
@@ -373,10 +399,10 @@ var require_health = __commonJS({
         }),
         p.manager_url ? part("gestionnaire", "Gestionnaire accessible", async () => {
           let x = await page(p.manager_url);
-          return x.r.status < 400 || x.r.status === 401 ? "Le gestionnaire r\xE9pond" : P("gestionnaire", "Gestionnaire accessible", "bad", code(x.r.status));
+          return data.embed = embeddable(x.r.headers, x.u.href), x.r.status < 400 || x.r.status === 401 ? "Le gestionnaire r\xE9pond" : P("gestionnaire", "Gestionnaire accessible", "bad", code(x.r.status));
         }, "critical") : null
-      ]), v = data.ms == null ? P("vitesse", "Vitesse de r\xE9ponse", "none", "Le site ne r\xE9pond pas") : data.ms > 6e3 ? P("vitesse", "Vitesse de r\xE9ponse", "warn", `${(data.ms / 1e3).toFixed(1).replace(".", ",")} s : lent`) : P("vitesse", "Vitesse de r\xE9ponse", "ok", data.ms + " ms");
-      return sum([a, c, v, g].filter(Boolean), data);
+      ]), v = data.ms == null ? P("vitesse", "Vitesse de r\xE9ponse", "none", "Le site ne r\xE9pond pas") : data.ms > 6e3 ? P("vitesse", "Vitesse de r\xE9ponse", "warn", `${(data.ms / 1e3).toFixed(1).replace(".", ",")} s : lent`) : P("vitesse", "Vitesse de r\xE9ponse", "ok", data.ms + " ms"), i = p.manager_url && data.embed !== void 0 ? P("integration", "Ouverture dans 221 Digital", data.embed ? "ok" : "warn", data.embed ? "Le gestionnaire peut s\u2019ouvrir ici" : "Le site du client refuse encore l\u2019affichage int\xE9gr\xE9") : null;
+      return sum([a, c, v, g, i].filter(Boolean), data);
     }
     async function appParts(p) {
       let sig = await D.q("cc_signals", `project_id=eq.${p.id}&order=label&limit=30`), probes = ((p.settings || {}).probes || []).slice(0, 8), a = sig.map((s) => P("f:" + s.key, s.label, s.ok ? "ok" : "bad", s.ok ? "Derni\xE8re utilisation r\xE9ussie" : s.detail, s.ok ? null : "critical")), b = await Promise.all(probes.map((x) => part("page:" + x.id, x.label, async () => {
@@ -450,7 +476,7 @@ var require_health = __commonJS({
       let t0 = Date.now(), r = await platform(!0);
       return failing(r).length && D.env("CC_SITE") !== "non" && (await new Promise((x) => setTimeout(x, 2500)), r = await platform(!0)), save(null, [["server", r, Date.now() - t0]]);
     }
-    module.exports = { checkShop, checkPlatform, platform, safeUrl, isPrivate, TARGETS, RUN, sum, P };
+    module.exports = { checkShop, checkPlatform, platform, canEmbed, embeddable, ogImage, safeUrl, isPrivate, TARGETS, RUN, sum, P };
   }
 });
 
@@ -573,6 +599,48 @@ var require_mail = __commonJS({
       return out;
     }
     module.exports = { process: process2, conf, key };
+  }
+});
+
+// lib/centre/backup.js
+var require_backup = __commonJS({
+  "lib/centre/backup.js"(exports, module) {
+    "use strict";
+    var crypto = __require("node:crypto"), D = require_db(), T = [["cc_projects", "id", ["access_hash"]], ["cc_payments", "id"], ["cc_templates", "id"], ["cc_messages", "id"], ["cc_notes", "id"], ["cc_comments", "id"], ["cc_requests", "id"], ["cc_maintenance", "id"], ["cc_recipients", "id"], ["cc_covers", "project_id"], ["cc_settings", "key"], ["cc_incidents", "id", [], "&limit=2000&order=opened_at.desc"]], HIDE = ["first", "mail", "sonde"];
+    async function build() {
+      let data = {}, counts = {};
+      for (let [t, , drop, x] of T) {
+        let r = await D.q(t, "select=*" + (x || "&limit=20000"));
+        t === "cc_settings" && (r = r.filter((s2) => !HIDE.includes(s2.key))), drop && (r = r.map((o) => {
+          o = { ...o };
+          for (let k of drop) delete o[k];
+          return o;
+        })), data[t] = r, counts[t] = r.length;
+      }
+      let s = JSON.stringify(data);
+      return { data, counts, size: Buffer.byteLength(s), sha: crypto.createHash("sha256").update(s).digest("hex") };
+    }
+    async function make(kind) {
+      let b = await build(), [r] = await D.ins("cc_backups", { kind, ...b }), old = await D.q("cc_backups", "kind=eq.auto&order=created_at.desc&offset=14&limit=50&select=id");
+      for (let o of old) await D.del("cc_backups", { id: o.id });
+      return { id: r.id, created_at: r.created_at, counts: b.counts, size: b.size };
+    }
+    async function daily() {
+      let [l] = await D.q("cc_backups", "order=created_at.desc&limit=1&select=created_at");
+      return l && Date.now() - new Date(l.created_at) < 23.5 * 36e5 ? 0 : (await make("auto"), 1);
+    }
+    async function restore(b) {
+      let out = {};
+      for (let [t, key] of T) {
+        let rows = (b.data || {})[t] || [], n = 0;
+        if (t !== "cc_settings") {
+          for (let i = 0; i < rows.length; i += 200) n += (await D.ins(t, rows.slice(i, i + 200), key)).length;
+          n && (out[t] = n);
+        }
+      }
+      return out;
+    }
+    module.exports = { make, daily, restore };
   }
 });
 
@@ -709,6 +777,398 @@ var require_store = __commonJS({
   }
 });
 
+// schema.js
+var require_schema = __commonJS({
+  "schema.js"(exports, module) {
+    (function(root, factory) {
+      typeof module == "object" && module.exports ? module.exports = factory() : root.Schema221 = factory();
+    })(typeof self < "u" ? self : exports, function() {
+      "use strict";
+      let FIXED_ANCHORS = ["accueil", "services", "pourquoi", "methode", "temoignages", "chiffres", "references", "footer"], ANCHOR_LABELS = { accueil: "Accueil (pr\xE9sentation principale)", services: "Services", pourquoi: "Pourquoi nous choisir", methode: "Notre m\xE9thode", temoignages: "T\xE9moignages", chiffres: "Chiffres cl\xE9s", references: "Ils nous ont fait confiance (logos)", footer: "Pied de page" }, STATUSES = ["draft", "library", "published", "archived"], COLOR = /^(#[0-9a-f]{3,8}|rgba?\([\d\s.,%]+\)|var\(--[a-z-]+\)|)$/i;
+      function cleanHtml(html) {
+        return String(html || "").slice(0, 2e5).replace(/<\s*(script|iframe|object|embed|link|meta|base|form|frame|frameset|applet)\b[\s\S]*?(<\s*\/\s*\1\s*>|$)/gi, "").replace(/<\s*(script|iframe|object|embed|link|meta|base|form|input|frame|applet)\b[^>]*>/gi, "").replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "").replace(/(href|src|xlink:href|action|formaction|srcdoc)\s*=\s*("|')?\s*(javascript|vbscript|data:text\/html)[^"'>\s]*("|')?/gi, '$1="#"');
+      }
+      function cleanCss(css) {
+        return String(css || "").slice(0, 1e5).replace(/<\/?style[^>]*>/gi, "").replace(/@import[^;]*;?/gi, "").replace(/expression\s*\(|behavior\s*:|-moz-binding\s*:|javascript\s*:/gi, "").replace(/url\(\s*(['"]?)\s*(?!https:|data:image\/(png|jpe?g|webp|gif);|\/api\/media\/)[^)]*\)/gi, "url()");
+      }
+      let str = (v, n) => String(v ?? "").slice(0, n || 5e3), num = (v, a, b, d) => {
+        let n = parseInt(v, 10);
+        return Math.min(b, Math.max(a, isNaN(n) ? d : n));
+      }, okUrl = (u) => u === "" || /^(https?:\/\/|\/api\/media\/|mailto:|tel:|#|\/[^\/])/i.test(u) || u === "/";
+      function bad(msg) {
+        let e = new Error(msg);
+        return e.status = 422, e.code = "invalid", e;
+      }
+      function img(v, opts, where) {
+        if (v = str(v, 4e6), !v) return "";
+        if (v.startsWith("data:image/")) {
+          if (opts.strict && v.length > 3e5) throw bad("Image non externalis\xE9e (" + where + ") : envoyez-la d'abord via le service de m\xE9dias.");
+          return v;
+        }
+        if (v.startsWith("@") || v.startsWith("/api/media/") || /^https:\/\//i.test(v)) return v;
+        if (opts.strict) throw bad("R\xE9f\xE9rence d'image invalide (" + where + ").");
+        return "";
+      }
+      function url(v, opts, n) {
+        let u = str(v, n || 800);
+        if (okUrl(u)) return u;
+        if (opts.strict) throw bad("Lien invalide.");
+        return "";
+      }
+      function normalizeSection(s, opts) {
+        if (opts = opts || {}, !s || typeof s != "object" || !s.id) {
+          if (opts.strict) throw bad("Section invalide.");
+          return null;
+        }
+        let c = s.content || {}, st = s.style || {}, v = s.visibility || {}, cd = s.code || {};
+        return {
+          id: str(s.id, 60),
+          name: str(s.name, 120) || "Section",
+          kind: s.kind === "code" ? "code" : "blocks",
+          variant: str(s.variant, 30) || "text",
+          status: STATUSES.includes(s.status) ? s.status : "draft",
+          template: str(s.template, 40),
+          content: {
+            eyebrow: str(c.eyebrow, 200),
+            title: str(c.title, 400),
+            subtitle: str(c.subtitle, 800),
+            text: str(c.text, 8e3),
+            image: img(c.image, opts, "section"),
+            imageAlt: str(c.imageAlt, 200),
+            buttons: (Array.isArray(c.buttons) ? c.buttons : []).slice(0, 4).map((b) => ({ label: str(b && b.label, 80), url: url(b && b.url, opts), style: b && b.style === "ghost" ? "ghost" : "primary" })),
+            columns: num(c.columns, 1, 4, 3),
+            items: (Array.isArray(c.items) ? c.items : []).slice(0, 40).map((i) => (i = i || {}, { icon: str(i.icon, 8), title: str(i.title, 300), text: str(i.text, 3e3), image: img(i.image, opts, "\xE9l\xE9ment"), value: str(i.value, 40), label: str(i.label, 200), url: url(i.url, opts), sub: str(i.sub, 200), rating: num(i.rating, 0, 5, 0) }))
+          },
+          style: {
+            align: ["left", "center", "right"].includes(st.align) ? st.align : "left",
+            bg: COLOR.test(st.bg || "") && st.bg || "",
+            color: COLOR.test(st.color || "") && st.color || "",
+            accent: COLOR.test(st.accent || "") && st.accent || "",
+            bgImage: img(st.bgImage, opts, "arri\xE8re-plan"),
+            overlay: num(st.overlay, 0, 90, 0),
+            padY: num(st.padY, 0, 240, 72),
+            padX: num(st.padX, 0, 200, 0),
+            gap: num(st.gap, 0, 80, 24),
+            maxWidth: num(st.maxWidth, 320, 2e3, 1180),
+            minHeight: num(st.minHeight, 0, 1200, 0),
+            radius: num(st.radius, 0, 48, 16),
+            imagePos: st.imagePos === "left" ? "left" : "right"
+          },
+          visibility: { desktop: v.desktop !== !1, mobile: v.mobile !== !1 },
+          code: { html: cleanHtml(cd.html), css: cleanCss(cd.css), height: num(cd.height, 0, 3e3, 0) },
+          updatedAt: +s.updatedAt || 0,
+          publishedAt: +s.publishedAt || 0,
+          history: (Array.isArray(s.history) ? s.history : []).slice(0, 15).map((h) => ({ t: +(h && h.t) || 0, label: str(h && h.label, 100), snapshot: h && h.snapshot && typeof h.snapshot == "object" ? h.snapshot : null }))
+        };
+      }
+      function normalizeLayout(layout, sections) {
+        let pub = new Set((sections || []).filter((s) => s.status === "published").map((s) => s.id)), seen = /* @__PURE__ */ new Set(), lay = [];
+        for (let x0 of Array.isArray(layout) ? layout : []) {
+          let x = String(x0);
+          seen.has(x) || (FIXED_ANCHORS.includes(x) || pub.has(x)) && (seen.add(x), lay.push(x));
+        }
+        for (let a of FIXED_ANCHORS) seen.has(a) || (seen.add(a), lay.push(a));
+        for (let id of pub) if (!seen.has(id)) {
+          let fi = lay.indexOf("footer");
+          lay.splice(fi < 0 ? lay.length : fi, 0, id), seen.add(id);
+        }
+        let pos = lay.map((x, i) => FIXED_ANCHORS.includes(x) ? i : -1).filter((i) => i >= 0);
+        return FIXED_ANCHORS.forEach((a, k) => {
+          lay[pos[k]] = a;
+        }), lay;
+      }
+      function defaultSettings() {
+        return normalizeSettings({});
+      }
+      function normalizeSettings(s) {
+        s = s || {};
+        let pub = s.public || {}, prv = s.private || {}, idn = pub.identity || {}, seo = pub.seo || {}, pb = pub.publication || {}, fm = pub.forms || {}, sd = prv.sectionDefaults || {};
+        return {
+          public: {
+            identity: { name: str(idn.name, 120), tagline: str(idn.tagline, 200), email: str(idn.email, 160), phone: str(idn.phone, 60), whatsapp: str(idn.whatsapp, 60), address: str(idn.address, 240), themeColor: /^#[0-9a-f]{6}$/i.test(idn.themeColor || "") ? idn.themeColor : "" },
+            seo: { title: str(seo.title, 160), description: str(seo.description, 400), keywords: str(seo.keywords, 400), ogImage: str(seo.ogImage, 400), canonical: /^(https?:\/\/[^\s]+)?$/.test(seo.canonical || "") ? str(seo.canonical, 300) : "", noindex: !!seo.noindex, jsonLd: !!seo.jsonLd, robotsExtra: str(seo.robotsExtra, 2e3) },
+            publication: { pollSeconds: num(pb.pollSeconds, 10, 300, 30), maintenance: !!pb.maintenance, maintenanceTitle: str(pb.maintenanceTitle, 160), maintenanceText: str(pb.maintenanceText, 600) },
+            forms: { serviceId: str(fm.serviceId, 80), templateId: str(fm.templateId, 80), publicKey: str(fm.publicKey, 80), toEmail: str(fm.toEmail, 160) }
+          },
+          private: {
+            sectionDefaults: { status: STATUSES.includes(sd.status) ? sd.status : "draft", padY: num(sd.padY, 0, 240, 72), align: ["left", "center", "right"].includes(sd.align) ? sd.align : "left" },
+            notes: str(prv.notes, 4e3)
+          }
+        };
+      }
+      return { FIXED_ANCHORS, ANCHOR_LABELS, STATUSES, cleanHtml, cleanCss, normalizeSection, normalizeLayout, normalizeSettings, defaultSettings, bad };
+    });
+  }
+});
+
+// lib/content.js
+var require_content = __commonJS({
+  "lib/content.js"(exports, module) {
+    "use strict";
+    var crypto = __require("node:crypto"), { getJSON, putJSON, store, updateJSON } = require_store(), P_CONTENT = "content/site.json", MAX_VERSIONS = 60, sha1 = (b) => crypto.createHash("sha1").update(b).digest("hex"), S = require_schema(), { cleanHtml, cleanCss, normalizeSettings } = S, bad = S.bad;
+    function validateImageRef(v, where) {
+      if (v = String(v ?? ""), !v) return "";
+      if (v.startsWith("data:image/")) {
+        if (v.length > 3e5) throw bad("Image non externalis\xE9e (" + where + ") : envoyez-la d'abord via le service de m\xE9dias.");
+        return v;
+      }
+      if (v.startsWith("@") || v.startsWith("/api/media/") || /^https:\/\//i.test(v)) return v;
+      throw bad("R\xE9f\xE9rence d'image invalide (" + where + ").");
+    }
+    function validateContent(d) {
+      if (!d || typeof d != "object" || Array.isArray(d)) throw bad("Les donn\xE9es doivent \xEAtre un objet.");
+      for (let k of ["logos", "projects", "clients", "reviews"]) if (d[k] !== void 0 && !Array.isArray(d[k])) throw bad("Le champ \xAB " + k + " \xBB doit \xEAtre une liste.");
+      for (let p of d.projects || []) {
+        if (!p || typeof p.url != "string" || !/^https?:\/\//i.test(p.url)) throw bad("Un projet a une adresse invalide (http/https obligatoire).");
+        validateImageRef(p.img, "projet");
+      }
+      for (let l of d.logos || []) validateImageRef(l.src, "logo");
+      for (let c of d.clients || []) validateImageRef(c.logo, "client");
+      if (validateImageRef(d.hero, "hero"), d.sections !== void 0) {
+        if (!Array.isArray(d.sections)) throw bad("Le champ \xAB sections \xBB doit \xEAtre une liste.");
+        d.sections = d.sections.slice(0, 200).map((s) => S.normalizeSection(s, { strict: !0 }));
+      }
+      if ((d.sections !== void 0 || d.sectionLayout !== void 0) && (d.sectionLayout = S.normalizeLayout(d.sectionLayout, d.sections || [])), d.settings !== void 0) {
+        if (typeof d.settings != "object" || Array.isArray(d.settings)) throw bad("Param\xE8tres invalides.");
+        d.settings = normalizeSettings(d.settings);
+      }
+      return d;
+    }
+    function publicView(d) {
+      if (!d) return null;
+      let out = { ...d };
+      out.sections = (d.sections || []).filter((s) => s.status === "published").map((s) => {
+        let { history, ...rest } = s;
+        return rest;
+      });
+      let ids = new Set(out.sections.map((s) => s.id));
+      return out.sectionLayout = (d.sectionLayout || []).filter((x) => S.FIXED_ANCHORS.includes(x) || ids.has(x)), out.settings = d.settings ? { public: d.settings.public || {} } : void 0, out.settings === void 0 && delete out.settings, out;
+    }
+    async function readContent() {
+      let r = await getJSON(P_CONTENT);
+      return r ? { data: r.data, rev: r.etag } : { data: null, rev: "none" };
+    }
+    function summarize(prev, next) {
+      let cnt = (k) => (Array.isArray(next[k]) ? next[k].length : 0) - (prev && Array.isArray(prev[k]) ? prev[k].length : 0), parts = [], changed = (k) => JSON.stringify((prev || {})[k] || (Array.isArray(next[k]) ? [] : void 0)) !== JSON.stringify(next[k] || (Array.isArray(next[k]) ? [] : void 0)), label = { projects: "projets", logos: "logos", clients: "clients", reviews: "avis", sections: "sections" };
+      for (let k of Object.keys(label)) if (changed(k)) {
+        let d = cnt(k);
+        parts.push(label[k] + (d ? " (" + (d > 0 ? "+" : "") + d + ")" : " modifi\xE9s"));
+      }
+      for (let k of ["hero", "speed", "sectionLayout", "settings"]) changed(k) && parts.push({ hero: "photo Projets", speed: "vitesse logos", sectionLayout: "positions", settings: "param\xE8tres" }[k]);
+      return parts.length ? parts.join(", ") : "aucun changement de contenu";
+    }
+    async function writeContent(data, baseRev, who, label) {
+      validateContent(data);
+      let cur = await getJSON(P_CONTENT), curRev = cur ? cur.etag : "none";
+      if (baseRev != null && baseRev !== curRev) {
+        let e = new Error("Le site a \xE9t\xE9 modifi\xE9 depuis votre derni\xE8re lecture (autre onglet ou appareil). Rien n'a \xE9t\xE9 \xE9cras\xE9 : rechargez le gestionnaire puis refaites la modification.");
+        throw e.status = 409, e.code = "conflict", e;
+      }
+      let t = Date.now();
+      cur && await putJSON("history/v-" + String(t).padStart(14, "0") + "-" + sha1(curRev).slice(0, 6) + ".json", { t, label: "Avant " + (label || "modification"), by: who, data: cur.data }).catch(() => {
+      });
+      let put;
+      try {
+        put = await putJSON(P_CONTENT, data, cur ? cur.etag : null);
+      } catch (e) {
+        if (e.code === "conflict") {
+          let err = new Error("Conflit d'\xE9criture : une autre modification vient d'\xEAtre enregistr\xE9e. Rien n'a \xE9t\xE9 \xE9cras\xE9, rechargez.");
+          throw err.status = 409, err.code = "conflict", err;
+        }
+        throw e;
+      }
+      let back = await getJSON(P_CONTENT);
+      if (!back || JSON.stringify(back.data) !== JSON.stringify(data)) {
+        let e = new Error("Relecture apr\xE8s \xE9criture non conforme.");
+        throw e.status = 500, e.code = "verify", e;
+      }
+      let summary = summarize(cur && cur.data, data);
+      await updateJSON("history/log.json", (d) => (d.entries = [{ t, by: who, label: label || "", summary, rev: back.etag }, ...d.entries || []].slice(0, 300), d), { entries: [] }).catch(() => {
+      });
+      try {
+        let list = (await store().list("history/")).filter((b) => /history\/v-/.test(b.pathname)).sort((a, b) => a.pathname.localeCompare(b.pathname));
+        for (; list.length > MAX_VERSIONS; ) await store().del(list.shift().pathname);
+      } catch {
+      }
+      return { rev: back.etag, savedAt: t, summary };
+    }
+    async function listVersions() {
+      let list = (await store().list("history/")).filter((b) => /history\/v-/.test(b.pathname)).sort((a, b) => b.pathname.localeCompare(a.pathname)).slice(0, MAX_VERSIONS), out = [];
+      for (let b of list.slice(0, 30)) {
+        let j = await getJSON(b.pathname);
+        j && out.push({ id: b.pathname.replace("history/", "").replace(".json", ""), t: j.data.t, label: j.data.label, by: j.data.by, size: b.size, counts: counts(j.data.data) });
+      }
+      return out;
+    }
+    function counts(d) {
+      return d = d || {}, { projects: (d.projects || []).length, logos: (d.logos || []).length, clients: (d.clients || []).length, reviews: (d.reviews || []).length, sections: (d.sections || []).length };
+    }
+    async function restoreVersion(id, who) {
+      if (!/^v-\d+-[a-f0-9]{6}$/.test(id)) throw bad("Version inconnue.");
+      let v = await getJSON("history/" + id + ".json");
+      if (!v) throw bad("Version introuvable.");
+      return await writeContent(v.data.data, void 0, who, "restauration " + id);
+    }
+    async function createBackup(label, who) {
+      let cur = await getJSON(P_CONTENT);
+      if (!cur) throw bad("Rien \xE0 sauvegarder : aucune donn\xE9e enregistr\xE9e.");
+      let t = Date.now();
+      return await putJSON("history/v-" + String(t).padStart(14, "0") + "-" + sha1(cur.etag).slice(0, 6) + ".json", { t, label: label || "Sauvegarde manuelle", by: who, data: cur.data }), { t };
+    }
+    var MEDIA_TYPES = { "image/webp": "webp", "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif" };
+    function sniff(buf) {
+      return buf.length > 12 && buf.slice(0, 4).toString() === "RIFF" && buf.slice(8, 12).toString() === "WEBP" ? "image/webp" : buf.length > 8 && buf[0] === 137 && buf.slice(1, 4).toString() === "PNG" ? "image/png" : buf.length > 3 && buf[0] === 255 && buf[1] === 216 ? "image/jpeg" : buf.length > 6 && /^GIF8[79]a/.test(buf.slice(0, 6).toString()) ? "image/gif" : null;
+    }
+    async function saveMedia(buf) {
+      let type = sniff(buf);
+      if (!type) throw bad("Format d'image non accept\xE9 (WebP, PNG, JPEG ou GIF).");
+      let id = sha1(buf).slice(0, 20) + "." + MEDIA_TYPES[type];
+      return await store().get("media/" + id) || await store().put("media/" + id, buf, { contentType: type }), { id, url: "/api/media/" + id, type, size: buf.length };
+    }
+    async function getMedia(id) {
+      return /^[a-f0-9]{20}\.(webp|png|jpg|gif)$/.test(id) ? store().get("media/" + id) : null;
+    }
+    function mediaRefs(d) {
+      let refs = /* @__PURE__ */ new Set(), add = (v) => {
+        let m = /\/api\/media\/([a-f0-9]{20}\.\w+)/.exec(v || "");
+        m && refs.add(m[1]);
+      }, walk = (o) => {
+        if (o) {
+          if (typeof o == "string") return add(o);
+          if (Array.isArray(o)) return o.forEach(walk);
+          typeof o == "object" && Object.values(o).forEach(walk);
+        }
+      };
+      return walk(d), refs;
+    }
+    module.exports = { P_CONTENT, FIXED_ANCHORS: S.FIXED_ANCHORS, STATUSES: S.STATUSES, cleanHtml, cleanCss, validateContent, normalizeSettings, publicView, readContent, writeContent, listVersions, restoreVersion, createBackup, saveMedia, getMedia, mediaRefs, counts, summarize, sniff };
+  }
+});
+
+// lib/auth.js
+var require_auth2 = __commonJS({
+  "lib/auth.js"(exports, module) {
+    "use strict";
+    var crypto = __require("node:crypto"), { getJSON, updateJSON } = require_store(), P_CONF = "auth/config.json", P_SESS = "auth/sessions.json", P_LOG = "auth/log.json", P_ATT = "auth/attempts.json", COOKIE = "s221";
+    function hashCode(code) {
+      let salt = crypto.randomBytes(16), h = crypto.scryptSync(String(code), salt, 32, { N: 16384, r: 8, p: 1 });
+      return "scrypt$16384$8$1$" + salt.toString("base64") + "$" + h.toString("base64");
+    }
+    function verifyCode(code, stored) {
+      try {
+        let [alg, N, r, p, salt, hash] = String(stored).split("$");
+        if (alg !== "scrypt") return !1;
+        let want = Buffer.from(hash, "base64"), got = crypto.scryptSync(String(code), Buffer.from(salt, "base64"), want.length, { N: +N, r: +r, p: +p });
+        return crypto.timingSafeEqual(got, want);
+      } catch {
+        return !1;
+      }
+    }
+    var sha = (s) => crypto.createHash("sha256").update(s).digest("hex");
+    async function getConfig() {
+      let c = await getJSON(P_CONF);
+      return c ? { ...c.data, _source: "blob" } : { hash: process.env.ADMIN_INITIAL_CODE_HASH || "", viewerHash: "", sessionDays: 7, maxFails: 5, lockMinutes: 15, initial: !0, _source: "env" };
+    }
+    async function saveConfig(patch) {
+      let cur = await getConfig(), next = { hash: cur.hash, viewerHash: cur.viewerHash || "", sessionDays: cur.sessionDays || 7, maxFails: cur.maxFails || 5, lockMinutes: cur.lockMinutes || 15, ...patch, initial: !1, updatedAt: Date.now() };
+      return await updateJSON(P_CONF, () => next, next), next;
+    }
+    function clientIp(req) {
+      return String(req.headers["x-forwarded-for"] || "").split(",")[0].trim() || String(req.headers["x-real-ip"] || "") || req.socket && req.socket.remoteAddress || "?";
+    }
+    function cookies(req) {
+      let o = {};
+      return String(req.headers.cookie || "").split(";").forEach((p) => {
+        let i = p.indexOf("=");
+        i > 0 && (o[p.slice(0, i).trim()] = decodeURIComponent(p.slice(i + 1).trim()));
+      }), o;
+    }
+    function isSecure(req) {
+      return String(req.headers["x-forwarded-proto"] || "").includes("https") || !!process.env.VERCEL;
+    }
+    function setCookie(req, res, token, maxAgeSec) {
+      let parts = [`${COOKIE}=${token}`, "Path=/", "HttpOnly", "SameSite=Strict", `Max-Age=${maxAgeSec}`];
+      isSecure(req) && parts.push("Secure"), res.setHeader("Set-Cookie", parts.join("; "));
+    }
+    async function checkLock(req, cfg) {
+      let key = sha(clientIp(req)).slice(0, 24), att = await getJSON(P_ATT), now = Date.now(), win = (cfg.lockMinutes || 15) * 6e4, list = (att && att.data.byIp && att.data.byIp[key] || []).filter((t) => t > now - win);
+      return { key, locked: list.length >= (cfg.maxFails || 5), count: list.length, retryMs: list.length ? Math.max(0, list[0] + win - now) : 0 };
+    }
+    async function addFail(key, cfg) {
+      let win = (cfg.lockMinutes || 15) * 6e4, now = Date.now();
+      await updateJSON(P_ATT, (d) => {
+        d.byIp = d.byIp || {};
+        for (let k of Object.keys(d.byIp))
+          d.byIp[k] = d.byIp[k].filter((t) => t > now - win), d.byIp[k].length || delete d.byIp[k];
+        return (d.byIp[key] = d.byIp[key] || []).push(now), d;
+      }, { byIp: {} });
+    }
+    async function clearFails(key) {
+      await updateJSON(P_ATT, (d) => (d.byIp && delete d.byIp[key], d), { byIp: {} });
+    }
+    async function logEvent(req, ok, role, note) {
+      let ev = { t: Date.now(), ok: !!ok, ip: clientIp(req), ua: String(req.headers["user-agent"] || "").slice(0, 160), role: role || "", note: note || "" };
+      await updateJSON(P_LOG, (d) => (d.events = [ev, ...d.events || []].slice(0, 200), d), { events: [] }).catch(() => {
+      });
+    }
+    async function login(req, res, code) {
+      let cfg = await getConfig(), lock = await checkLock(req, cfg);
+      if (lock.locked)
+        return await logEvent(req, !1, "", "bloqu\xE9"), { error: "Trop de tentatives. R\xE9essayez dans " + Math.ceil(lock.retryMs / 6e4) + " min.", status: 429, code: "locked" };
+      let role = "";
+      return code && cfg.hash && verifyCode(code, cfg.hash) ? role = "admin" : code && cfg.viewerHash && verifyCode(code, cfg.viewerHash) && (role = "viewer"), role ? (await clearFails(lock.key), await openSession(req, res, role, cfg, "connexion"), { ok: !0, role, initial: !!cfg.initial }) : (await addFail(lock.key, cfg), await logEvent(req, !1, "", "code incorrect"), await new Promise((r) => setTimeout(r, 500)), { error: "Code incorrect.", status: 401, code: "auth" });
+    }
+    async function openSession(req, res, role, cfg, note) {
+      cfg = cfg || await getConfig();
+      let token = crypto.randomBytes(32).toString("hex"), days = cfg.sessionDays || 7, now = Date.now();
+      await updateJSON(P_SESS, (d) => {
+        d.sessions = d.sessions || {};
+        for (let k of Object.keys(d.sessions)) d.sessions[k].exp <= now && delete d.sessions[k];
+        return d.sessions[sha(token)] = { id: sha(token).slice(0, 10), created: now, last: now, exp: now + days * 864e5, ip: clientIp(req), ua: String(req.headers["user-agent"] || "").slice(0, 160), role }, d;
+      }, { sessions: {} }), await logEvent(req, !0, role, note), setCookie(req, res, token, days * 86400);
+    }
+    async function getSession(req) {
+      let t = cookies(req)[COOKIE];
+      if (!t || !/^[a-f0-9]{64}$/.test(t)) return null;
+      let s = await getJSON(P_SESS);
+      if (!s) return null;
+      let sess = s.data.sessions && s.data.sessions[sha(t)];
+      return !sess || sess.exp <= Date.now() ? null : { ...sess, key: sha(t) };
+    }
+    async function logout(req, res) {
+      let t = cookies(req)[COOKIE];
+      t && await updateJSON(P_SESS, (d) => (d.sessions && delete d.sessions[sha(t)], d), { sessions: {} }), setCookie(req, res, "", 0);
+    }
+    async function listSessions(cur) {
+      let s = await getJSON(P_SESS), now = Date.now();
+      return Object.entries(s && s.data.sessions || {}).filter(([, v]) => v.exp > now).map(([k, v]) => ({ id: v.id, created: v.created, exp: v.exp, ip: v.ip, ua: v.ua, role: v.role, current: k === cur.key })).sort((a, b) => b.created - a.created);
+    }
+    async function revokeSession(id, cur) {
+      await updateJSON(P_SESS, (d) => {
+        for (let k of Object.keys(d.sessions || {})) d.sessions[k].id === id && k !== cur.key && delete d.sessions[k];
+        return d;
+      }, { sessions: {} });
+    }
+    async function revokeOthers(cur) {
+      await updateJSON(P_SESS, (d) => {
+        for (let k of Object.keys(d.sessions || {})) k !== cur.key && delete d.sessions[k];
+        return d;
+      }, { sessions: {} });
+    }
+    async function revokeAll(req, res) {
+      await updateJSON(P_SESS, () => ({ sessions: {} }), { sessions: {} }), setCookie(req, res, "", 0);
+    }
+    async function history() {
+      let l = await getJSON(P_LOG), a = await getJSON(P_ATT);
+      return { events: l && l.data.events || [], lockedIps: Object.keys(a && a.data.byIp || {}).length };
+    }
+    function codeProblem(code) {
+      return code = String(code || ""), code.length < 10 ? "Le nouveau code doit contenir au moins 10 caract\xE8res." : /^(.)\1+$/.test(code) ? "Code trop simple." : "";
+    }
+    module.exports = { hashCode, verifyCode, getConfig, saveConfig, login, openSession, logout, getSession, listSessions, revokeSession, revokeOthers, revokeAll, history, codeProblem, clientIp, sha };
+  }
+});
+
 // lib/centre/page.js
 var require_page = __commonJS({
   "lib/centre/page.js"(exports, module) {
@@ -723,7 +1183,7 @@ var require_page = __commonJS({
 var require_centre = __commonJS({
   "api/centre.js"(exports, module) {
     "use strict";
-    var crypto = __require("node:crypto"), D = require_db(), A = require_auth(), H = require_health(), M = require_messages(), X = require_alerts(), Mail = require_mail(), { fail } = D, now = () => (/* @__PURE__ */ new Date()).toISOString(), today = () => now().slice(0, 10), UUID = /^[0-9a-f]{8}-[0-9a-f-]{27}$/, id = (v) => {
+    var crypto = __require("node:crypto"), D = require_db(), A = require_auth(), H = require_health(), M = require_messages(), X = require_alerts(), Mail = require_mail(), Bk = require_backup(), { fail } = D, now = () => (/* @__PURE__ */ new Date()).toISOString(), today = () => now().slice(0, 10), UUID = /^[0-9a-f]{8}-[0-9a-f-]{27}$/, id = (v) => {
       if (!UUID.test(String(v || ""))) throw fail(400, "R\xE9f\xE9rence invalide.");
       return String(v);
     }, str = (v, max, name, min = 0) => {
@@ -788,21 +1248,53 @@ var require_centre = __commonJS({
       for (let n of fresh) await X.mail({ kind: n.kind === "domain" ? "incident" : "payment", severity: "warning", subject: n.title, body: n.body, dedupe: n.dedupe });
       return fresh.length;
     }
+    var SITE_IMG = { "@projet-jawliner": "jawliner", "@projet-senluxe": "senluxe", "@projet-galeriedor": "galeriedor", "@projet-macstore": "macstore" }, siteCache = null;
+    async function siteProjects() {
+      if (siteCache && Date.now() - siteCache.t < 6e4) return siteCache.v;
+      let { data } = await require_content().readContent(), v = (data && data.projects || []).map((p) => ({ title: p.title, url: p.url, desc: p.desc, img: SITE_IMG[p.img] ? "/centre/projets/" + SITE_IMG[p.img] + ".webp" : /^\/api\/media\/[\w.-]+$/.test(p.img || "") ? p.img : "" }));
+      return siteCache = { t: Date.now(), v }, v;
+    }
+    var DAYMS = 864e5, dayOf = (d) => new Date(d).toISOString().slice(0, 10);
     async function legacy() {
       let { getJSON } = require_store(), [hits, ses, lg] = await Promise.all(["stats/hits.json", "auth/sessions.json", "auth/log.json"].map((p) => getJSON(p).catch(() => null)));
       if (!hits && !ses && !lg) return { available: !1 };
       let t = Date.now(), s = Object.values(ses && ses.data.sessions || {}).filter((x) => x.exp > t);
       return { available: !0, days: hits && hits.data.days || {}, sessions: s.map((x) => ({ created: x.created, last: x.last, exp: x.exp, ua: x.ua, role: x.role })), events: (lg && lg.data.events || []).slice(0, 30).map((x) => ({ t: x.t, ok: x.ok, ua: x.ua, note: x.note })) };
     }
-    var SHOP_LIST = "select=id,slug,name,owner_name,email,phone,username,has_code,access_set_at,access_status,site_url,manager_url,status,plan,price_xof,period,start_date,next_due,days_left,created_on,created_at,sub_status,last_paid,paid_total,paid_count,late_amount,online,last_login,last_seen,health,secrets,widget_seen,open_incidents,settings,github_owner,github_repo,db_kind,vercel_project&order=created_at.desc&limit=1000", admin = {
+    var SHOP_LIST = "select=id,slug,name,owner_name,email,phone,username,has_code,access_set_at,access_status,site_url,manager_url,status,plan,price_xof,period,start_date,next_due,days_left,created_on,created_at,sub_status,last_paid,paid_total,paid_count,late_amount,online,last_login,last_seen,health,secrets,widget_seen,open_incidents,settings,notes,github_owner,github_repo,db_kind,vercel_project&order=created_at.desc&limit=1000", admin = {
       "GET boot": async () => {
-        let [shops, st, plans, dash, pl, lock] = await Promise.all([D.q("cc_shops", SHOP_LIST), settings(), D.q("plans", "select=id,name,price_month_xof,price_year_xof&active=is.true&order=sort").catch(() => []), D.rpc("cc_dashboard"), D.q("cc_checks", "project_id=is.null&order=created_at.desc&limit=1"), M.globalLock()]);
-        return { shops, settings: st, plans, dash, platform: pl[0] || null, lock, production: process.env.VERCEL_ENV === "production" };
+        let [shops, st, plans, dash, pl, lock] = await Promise.all([D.q("cc_shops", SHOP_LIST), settings(), D.q("plans", "select=id,name,price_month_xof,price_year_xof&active=is.true&order=sort").catch(() => []), D.rpc("cc_dashboard"), D.q("cc_checks", "project_id=is.null&order=created_at.desc&limit=1"), M.globalLock()]), site = await siteProjects().catch(() => []);
+        return { shops, site, settings: st, plans, dash, platform: pl[0] || null, lock, production: process.env.VERCEL_ENV === "production" };
       },
       "GET dashboard": async () => {
         await tick().catch((e) => D.ins("cc_errors", { source: "t\xE2ches", message: String(e.message).slice(0, 300) }));
         let [dash, lg, st] = await Promise.all([D.rpc("cc_dashboard"), legacy().catch(() => ({ available: !1 })), D.rpc("cc_stats", { p_from: new Date(Date.now() - 13 * 864e5).toISOString().slice(0, 10), p_to: today(), p_grain: "day", p_project: null })]);
         return { dash, legacy: lg, week: st };
+      },
+      "GET overview": async (c) => {
+        let from = date(c.query.get("from"), "D\xE9but", 1), to = date(c.query.get("to"), "Fin", 1), n = Math.round((Date.parse(to) - Date.parse(from)) / DAYMS) + 1;
+        if (n < 1 || n > 1100) throw fail(400, "P\xE9riode invalide.");
+        let p0 = dayOf(Date.parse(from) - n * DAYMS), p1 = dayOf(Date.parse(from) - DAYMS), grain = n <= 45 ? "day" : n <= 200 ? "week" : "month", proj = c.query.get("project") ? id(c.query.get("project")) : null, w = proj ? "&project_id=eq." + proj : "", [pay, shops, a, b, inc, lg] = await Promise.all([D.q("cc_payments", `status=eq.paid&paid_on=gte.${p0}&paid_on=lte.${to}&select=id,project_id,amount_xof,paid_on,method&limit=10000` + w), D.q("cc_projects", "select=id,created_on,status&limit=5000"), D.rpc("cc_stats", { p_from: from, p_to: to, p_grain: grain, p_project: proj }), D.rpc("cc_stats", { p_from: p0, p_to: p1, p_grain: grain, p_project: proj }), D.q("cc_incidents", `opened_at=gte.${p0}&select=id,project_id,opened_at,closed_at,severity&limit=5000` + w), proj ? { available: !1 } : legacy().catch(() => ({ available: !1 }))]), key = (d) => {
+          let x = /* @__PURE__ */ new Date(String(d).slice(0, 10) + "T00:00:00Z");
+          return grain === "week" && x.setUTCDate(x.getUTCDate() - (x.getUTCDay() + 6) % 7), grain === "month" && x.setUTCDate(1), dayOf(x);
+        }, make = (st, f, t) => {
+          let m = Object.fromEntries(st.series.map((x) => [x.d, { d: x.d, visits: x.visits, visitors: x.visitors, logins: x.logins, revenue: 0, payments: 0, signups: 0, incidents: 0, site: 0 }])), add = (d, k, v) => {
+            let q = String(d).slice(0, 10);
+            q >= f && q <= t && m[key(q)] && (m[key(q)][k] += v);
+          };
+          for (let x of pay)
+            add(x.paid_on, "revenue", x.amount_xof), add(x.paid_on, "payments", 1);
+          if (!proj) for (let x of shops) add(x.created_on, "signups", 1);
+          for (let x of inc) add(x.opened_at, "incidents", 1);
+          if (lg.available) for (let [d, v] of Object.entries(lg.days)) add(d, "site", v);
+          let series = Object.values(m).sort((x, y) => x.d.localeCompare(y.d)), tot = {};
+          for (let k of ["revenue", "payments", "signups", "incidents", "site", "visits", "logins"]) tot[k] = series.reduce((q, x) => q + Number(x[k]), 0);
+          return tot.visitors = st.visitors, tot.avg_minutes = Number(st.avg_minutes), { series, total: tot };
+        }, cur = pay.filter((x) => x.paid_on >= from), by = (f) => Object.entries(cur.reduce((m, x) => {
+          let k = f(x);
+          return m[k] = (m[k] || 0) + x.amount_xof, m;
+        }, {})).map(([k, v]) => ({ k, v })).sort((x, y) => y.v - x.v);
+        return { from, to, grain, prev: { from: p0, to: p1, ...make(b, p0, p1) }, now: make(a, from, to), methods: by((x) => x.method || "Non pr\xE9cis\xE9"), revenue_by: by((x) => x.project_id), shops: a.shops, pages: a.pages, site: lg.available };
       },
       "GET stats": async (c) => {
         let p = c.query;
@@ -876,7 +1368,7 @@ var require_centre = __commonJS({
         let [row] = cur ? await D.upd("cc_projects", { id: cur.id }, p) : await D.ins("cc_projects", p), secrets = b.secrets || {};
         for (let k of ["github", "database", "vercel"]) secrets[k] && await setSecret(row.id, k, secrets[k]);
         let changed = cur ? Object.keys(p).filter((k) => k !== "updated_at" && String(cur[k] ?? "") !== String(p[k] ?? "")) : [];
-        return await c.audit(cur ? "boutique.modifiee" : "boutique.creee", row, cur ? { champs: changed, avant: Object.fromEntries(changed.filter((k) => ["price_xof", "plan", "next_due", "period", "status"].includes(k)).map((k) => [k, cur[k]])) } : {}), cur || (await settings()).notifications.signups && await D.ins("cc_notifications", { kind: "signup", severity: "success", title: `Nouvelle boutique : ${row.name}`, project_id: row.id }), { shop: await shopById(row.id), code };
+        return await c.audit(cur ? "boutique.modifiee" : "boutique.creee", row, cur ? { champs: changed, avant: Object.fromEntries(changed.filter((k) => ["price_xof", "plan", "next_due", "period", "status"].includes(k)).map((k) => [k, cur[k]])), apres: Object.fromEntries(changed.filter((k) => ["price_xof", "plan", "next_due", "period", "status"].includes(k)).map((k) => [k, row[k]])) } : {}), cur || (await settings()).notifications.signups && await D.ins("cc_notifications", { kind: "signup", severity: "success", title: `Nouvelle boutique : ${row.name}`, project_id: row.id }), { shop: await shopById(row.id), code };
       },
       "POST shop/status": async (c) => {
         let s = await shopById(c.body.id), st = pick(c.body.status, ["active", "suspended", "closed", "archived"], "Statut"), reason = str(c.body.reason, 400, "Motif");
@@ -904,6 +1396,32 @@ var require_centre = __commonJS({
         let s = await shopById(c.body.id), k = pick(c.body.kind, ["github", "database", "vercel"], "Cl\xE9");
         return c.body.remove ? await D.del("cc_secrets", { project_id: s.id, kind: k }) : await setSecret(s.id, k, c.body.value), await c.audit(c.body.remove ? "connexion.cle_retiree" : "connexion.cle_enregistree", s, { type: k }), { shop: await shopById(s.id) };
       },
+      "POST shop/profile": async (c) => {
+        let s = await shopById(c.body.id), b = c.body, st = { ...s.settings };
+        if (b.description !== void 0 && (st.description = str(b.description, 400, "Pr\xE9sentation")), b.cover !== void 0) {
+          let v = str(b.cover, 600, "Image");
+          st.cover = !v || v === "image" || /^\/(centre\/projets|api\/media)\/[\w.-]+$/.test(v) ? v : url(v, "Image");
+        }
+        return b.rights && (st.rights = { abonnement: b.rights.abonnement !== !1, demandes: b.rights.demandes !== !1 }), b.session_days !== void 0 && (st.session_days = b.session_days ? int(b.session_days, 1, 90, "Dur\xE9e de session") : null), b.redirect !== void 0 && (st.redirect = pick(b.redirect, ["auto", "direct", "espace"], "Ouverture")), await D.upd("cc_projects", { id: s.id }, { settings: st, updated_at: now() }), await c.audit(b.rights || b.session_days !== void 0 || b.redirect !== void 0 ? "gestionnaire.parametres" : "boutique.presentation", s), { shop: await shopById(s.id) };
+      },
+      "POST shop/cover": async (c) => {
+        let s = await shopById(c.body.id), m = /^data:(image\/(?:webp|jpeg|png));base64,([A-Za-z0-9+/=]+)$/.exec(String(c.body.data || ""));
+        if (!m) throw fail(400, "Image invalide.");
+        if (m[2].length > 19e4) throw fail(400, "Image trop lourde apr\xE8s r\xE9duction.");
+        let h = Buffer.from(m[2].slice(0, 24), "base64");
+        if (!(h.toString("latin1", 0, 4) === "RIFF" || h[0] === 255 && h[1] === 216 || h[0] === 137 && h[1] === 80)) throw fail(400, "Ce fichier n\u2019est pas une image.");
+        return await D.up("cc_covers", { project_id: s.id, mime: m[1], data: m[2], updated_at: now() }, "project_id"), await D.upd("cc_projects", { id: s.id }, { settings: { ...s.settings, cover: "image", cover_at: Date.now() }, updated_at: now() }), await c.audit("boutique.presentation", s, { nom: "image" }), {};
+      },
+      "POST shop/embed": async (c) => {
+        let s = await shopById(c.body.id);
+        if (!s.manager_url) throw fail(400, "Renseignez d\u2019abord l\u2019adresse du gestionnaire.");
+        return { embed: await H.canEmbed(s.manager_url) };
+      },
+      "POST shop/revoke": async (c) => {
+        let s = await shopById(c.body.id), l = await D.upd("cc_client_sessions", `project_id=eq.${s.id}&revoked_at=is.null&ended_at=is.null`, { revoked_at: now() });
+        return await c.audit("session.revoquee", s, { type: "toutes", nombre: l.length }), { closed: l.length };
+      },
+      "GET site/projects": async () => ({ projects: await siteProjects().catch(() => []) }),
       "POST shop/settings": async (c) => {
         let s = await shopById(c.body.id), pr = [].concat(c.body.probes || []).filter((x) => x && (x.url || x.label)).slice(0, 8).map((x) => ({ id: /^[\w-]{4,40}$/.test(x.id || "") ? x.id : crypto.randomUUID().slice(0, 8), label: str(x.label, 80, "Nom du contr\xF4le", 2), url: url(x.url, "Adresse du contr\xF4le"), expect: str(x.expect, 200, "Texte attendu") })), tb = [].concat(c.body.tables || []).filter((x) => x && x.table).slice(0, 8).map((x) => {
           if (!/^[a-zA-Z_][\w]{0,62}$/.test(x.table)) throw fail(400, "Nom de table invalide : " + String(x.table).slice(0, 40));
@@ -1102,6 +1620,69 @@ S\u2019il vous parvient, les alertes sont pr\xEAtes.` });
         return { notifications, incidents: ids.length ? await D.q("cc_incidents", `id=in.(${ids.join(",")})`) : [] };
       },
       "POST notifications/read": async (c) => (await D.upd("cc_notifications", c.body.id ? { id: id(c.body.id) } : "read_at=is.null", { read_at: now() }), {}),
+      /* Fil unique des événements : actions, connexions, incidents, envois. Aucune valeur sensible. */
+      "GET events": async (c) => {
+        let w = c.query.get("project") ? "&project_id=eq." + id(c.query.get("project")) : "", since = c.query.get("from") ? date(c.query.get("from"), "D\xE9but") : null, S = (k) => since ? `&${k}=gte.${since}` : "", [au, lo, inc, de, em, ms] = await Promise.all([D.q("cc_audit", "order=created_at.desc&limit=600" + w + S("created_at")), D.q("cc_logins", "order=created_at.desc&limit=600" + w + S("created_at")), D.q("cc_incidents", "order=opened_at.desc&limit=600" + w + S("opened_at")), D.q("cc_deliveries", "shown_at=not.is.null&order=shown_at.desc&limit=300" + w), w ? [] : D.q("cc_emails", "select=id,recipient,subject,status,error,created_at,delivered_at&order=created_at.desc&limit=200" + S("created_at")), D.q("cc_messages", "select=id,title&limit=1000")]), T = Object.fromEntries(ms.map((m) => [m.id, m.title])), ev = [];
+        for (let a of au) ev.push({ id: "a" + a.id, at: a.created_at, type: "action", key: a.action, project_id: a.project_id, project_name: a.project_name, who: a.actor, ip: a.ip, detail: a.detail });
+        for (let l of lo) ev.push({ id: "l" + l.id, at: l.created_at, type: "login", key: (l.scope === "admin" ? "admin" : "gestionnaire") + (l.ok ? ".ok" : ".refus"), project_id: l.project_id, who: l.scope === "admin" ? "administrateur" : l.identifier, ip: l.ip, ua: l.ua, detail: { motif: l.reason } });
+        for (let i of inc) {
+          let d = { fonction: i.feature, erreur: i.error, composant: X.COMP[i.target], gravite: i.severity, constats: i.hits, note: i.note };
+          ev.push({ id: "i" + i.id, at: i.opened_at, type: "incident", key: "incident.ouvert", project_id: i.project_id, incident: i, detail: d }), i.closed_at && ev.push({ id: "r" + i.id, at: i.closed_at, type: "incident", key: "incident.resolu", project_id: i.project_id, incident: i, detail: d });
+        }
+        for (let d of de) ev.push({ id: "d" + d.id, at: d.shown_at, type: "message", key: "message.affiche", project_id: d.project_id, detail: { titre: T[d.message_id] || "Message supprim\xE9" } });
+        for (let e of em) ev.push({ id: "e" + e.id, at: e.created_at, type: "email", key: "email." + e.status, detail: { objet: e.subject, destinataire: e.recipient, erreur: e.error } });
+        return { events: ev.sort((x, y) => x.at < y.at ? 1 : -1).slice(0, 1200) };
+      },
+      "GET maintenance": async () => {
+        let [ops, incidents, runs] = await Promise.all([D.q("cc_maintenance", "order=starts_at.desc&limit=300"), D.q("cc_incidents", "closed_at=is.null&order=opened_at.desc&limit=100"), D.q("cc_runs", "order=started_at.desc&limit=24")]);
+        return { ops, incidents, runs };
+      },
+      "POST maintenance/save": async (c) => {
+        let b = c.body, st = pick(b.status || "planned", ["planned", "progress", "done", "cancelled"], "Statut"), sh = b.project_id ? await shopById(b.project_id) : null, at = b.starts_at ? new Date(b.starts_at) : /* @__PURE__ */ new Date();
+        if (isNaN(at)) throw fail(400, "Date invalide.");
+        let cur = b.id ? await D.one("cc_maintenance", { id: id(b.id) }) : null, r = { title: str(b.title, 160, "Titre", 1), kind: pick(b.kind || "intervention", ["intervention", "mise_a_jour", "correction", "controle", "migration"], "Type"), status: st, detail: str(b.detail, 4e3, "D\xE9tail"), project_id: sh ? sh.id : null, starts_at: at.toISOString(), ended_at: ["done", "cancelled"].includes(st) ? cur && cur.ended_at || now() : null, updated_at: now() }, [o] = cur ? await D.upd("cc_maintenance", { id: cur.id }, r) : await D.ins("cc_maintenance", r);
+        return await c.audit("maintenance." + st, sh, { titre: r.title }), { op: o };
+      },
+      "GET details": async () => {
+        let [diag, st, runs, bk, checks, sec, em, a, shops, errors] = await Promise.all([D.rpc("cc_diag"), settings(), D.q("cc_runs", "order=started_at.desc&limit=40"), D.q("cc_backups", "select=id,kind,counts,size,sha,created_at&order=created_at.desc&limit=30"), D.q("cc_checks", "target=in.(vercel,github)&order=created_at.desc&limit=1500&select=project_id,target,data,created_at,status"), D.q("cc_secrets", "select=project_id,kind,updated_at"), D.q("cc_emails", `created_at=gte.${new Date(Date.now() - 31 * DAYMS).toISOString()}&select=created_at,status&limit=5000`), A.admin(), D.q("cc_shops", "select=id,name,has_code,status,manager_url,widget_seen,health&limit=1000"), D.q("cc_errors", "order=created_at.desc&limit=60")]), seen = {}, deploys = [];
+        for (let c of checks) {
+          let d = c.data || {}, k = c.target === "vercel" ? d.at && "v" + d.at : d.commit && "g" + d.commit.sha;
+          !k || seen[c.project_id + k] || (seen[c.project_id + k] = 1, deploys.push({ project_id: c.project_id, kind: c.target, at: c.target === "vercel" ? d.at : d.commit.at, state: d.state || null, text: c.target === "vercel" ? d.commit : d.commit.message, sha: d.commit && d.commit.sha }));
+        }
+        let own = [];
+        try {
+          let g = await fetch("https://api.github.com/repos/senluxe/221.digital-/commits?per_page=15&sha=main", { headers: { "User-Agent": "221-digital-centre", Accept: "application/vnd.github+json" }, signal: AbortSignal.timeout(6e3) });
+          g.ok && (own = (await g.json()).map((x) => ({ sha: x.sha.slice(0, 7), text: x.commit.message.split(`
+`)[0].slice(0, 160), at: x.commit.committer.date })));
+        } catch {
+        }
+        let day = now().slice(0, 10), mail = await Mail.conf(), act = shops.filter((x) => x.status === "active"), V = (ok, l, d) => ({ ok, l, d }), checksSec = [V(diag.tables.every((t) => t.rls && !t.ouverte), "Donn\xE9es ferm\xE9es \xE0 l\u2019acc\xE8s public", `${diag.tables.length} tables prot\xE9g\xE9es`), V(!!a, "Code administrateur hach\xE9", "Chang\xE9 le " + X.when(a.updated_at)), V(!!process.env.VERCEL || null, "Connexion chiffr\xE9e et cookies prot\xE9g\xE9s", process.env.VERCEL ? "HTTPS, cookies inaccessibles aux scripts" : "V\xE9rifiable en ligne seulement"), V(sec.length ? !0 : null, "Cl\xE9s des boutiques chiffr\xE9es", `${sec.length} cl\xE9${sec.length > 1 ? "s" : ""} dans le coffre`), V(act.length ? act.every((x) => x.has_code) : null, "Chaque gestionnaire a son code", act.filter((x) => !x.has_code).length + " sans code"), V(!!mail.vault, "Alertes e-mail connect\xE9es", mail.vault ? "Service connect\xE9" : "Cl\xE9 Resend \xE0 ajouter"), V(bk[0] ? Date.now() - new Date(bk[0].created_at) < 2 * DAYMS : !1, "Sauvegarde r\xE9cente", bk[0] ? X.when(bk[0].created_at) : "Aucune sauvegarde")];
+        return { diag, runs, backups: bk, deploys: deploys.sort((x, y) => x.at < y.at ? 1 : -1).slice(0, 60), own, checks: checksSec, errors, config: { env: process.env.VERCEL_ENV || "local", region: process.env.VERCEL_REGION || "", commit: (process.env.VERCEL_GIT_COMMIT_SHA || "").slice(0, 7), branch: process.env.VERCEL_GIT_COMMIT_REF || "", node: process.version, tasks: st.tasks, ref: D.env("SUPABASE_URL").replace(/^https:\/\/|\.supabase\.co.*$/g, "") }, mail: { connected: !!mail.vault, from: mail.from || "", today: em.filter((x) => x.created_at.slice(0, 10) === day && x.status !== "queued").length, month: em.filter((x) => x.status !== "queued").length, failed: em.filter((x) => ["failed", "bounced"].includes(x.status)).length } };
+      },
+      "POST backup/make": async (c) => {
+        let b = await Bk.make("manuelle");
+        return await c.audit("sauvegarde.creee"), { backup: b };
+      },
+      "GET backup/get": async (c) => {
+        A.fresh(c.session);
+        let b = await D.one("cc_backups", { id: id(c.query.get("id")) });
+        if (!b) throw fail(404, "Sauvegarde introuvable.");
+        return await c.audit("sauvegarde.telechargee"), { backup: b };
+      },
+      "POST backup/restore": async (c) => {
+        if (A.fresh(c.session), c.body.confirm !== "RESTAURER") throw fail(400, "Saisissez exactement : RESTAURER");
+        let b = await D.one("cc_backups", { id: id(c.body.id) });
+        if (!b) throw fail(404, "Sauvegarde introuvable.");
+        await Bk.make("manuelle");
+        let r = await Bk.restore(b);
+        return await c.audit("sauvegarde.restauree", null, { nombre: Object.values(r).reduce((x, y) => x + y, 0) }), { restored: r };
+      },
+      "POST manager/open": async (c) => {
+        let L = require_auth2(), cfg = await L.getConfig();
+        if (!cfg.hash) throw fail(409, "Le gestionnaire n\u2019a pas encore de code. Cr\xE9ez-le d\u2019abord sur sa page.");
+        let cur = await L.getSession(c.req).catch(() => null);
+        return (!cur || cur.role !== "admin") && (await L.openSession(c.req, c.res, "admin", cfg, "administration centrale"), await c.audit("gestionnaire221.ouvert")), { ok: !0 };
+      },
       "GET audit": async () => {
         let [audit, errors] = await Promise.all([D.q("cc_audit", "order=created_at.desc&limit=500"), D.q("cc_errors", "order=created_at.desc&limit=100")]);
         return { audit, errors };
@@ -1188,7 +1769,7 @@ S\u2019il vous parvient, les alertes sont pr\xEAtes.` });
       if (st.maintenance.client_closed) throw fail(503, st.maintenance.message || "Acc\xE8s momentan\xE9ment ferm\xE9 pour maintenance.", "maintenance");
       if (p.access_status !== "active" || p.status !== "active")
         throw await A.log("client", req, !1, ident, p.id, "acc\xE8s ferm\xE9"), fail(403, "Cet acc\xE8s est suspendu. Contactez 221 Digital.", "closed");
-      return await A.log("client", req, !0, ident, p.id, "connexion"), { p, days: st.sessions.client_days };
+      return await A.log("client", req, !0, ident, p.id, "connexion"), { p, days: (p.settings || {}).session_days || st.sessions.client_days };
     }
     async function openShop(req, p, days, source, parent) {
       let t = A.token(), [s] = await D.ins("cc_client_sessions", { project_id: p.id, token_hash: A.sha(t), source, ip: A.ipOf(req), ua: A.uaOf(req), parent: parent || null, expires_at: new Date(Date.now() + days * 864e5).toISOString() });
@@ -1220,23 +1801,25 @@ S\u2019il vous parvient, les alertes sont pr\xEAtes.` });
       let u = new URL(p.manager_url);
       return u.hash = "acces221=" + t, u.href;
     }
-    var openHand = (req, s, p, t) => D.ins("cc_client_sessions", { project_id: p.id, parent: root(s), token_hash: A.sha(A.token()), handoff_hash: A.sha(t), handoff_exp: new Date(Date.now() + 9e4).toISOString(), source: "gestionnaire", ip: A.ipOf(req), ua: A.uaOf(req), expires_at: s.expires_at }), client = {
+    var openHand = (req, s, p, t) => D.ins("cc_client_sessions", { project_id: p.id, parent: root(s), token_hash: A.sha(A.token()), handoff_hash: A.sha(t), handoff_exp: new Date(Date.now() + 9e4).toISOString(), source: "gestionnaire", ip: A.ipOf(req), ua: A.uaOf(req), expires_at: s.expires_at }), rightsOf = (p) => ({ abonnement: ((p.settings || {}).rights || {}).abonnement !== !1, demandes: ((p.settings || {}).rights || {}).demandes !== !1 }), client = {
       "POST login": async (c) => {
         let { p, days } = await clientLogin(c.req, c.body.shop, c.body.code), { t, s } = await openShop(c.req, p, days, "espace");
         A.setCookie(c.res, A.C_SHOP, t, days * 86400, "Lax");
-        let shop = await D.one("cc_shops", { id: p.id }), msgs = await M.sync(shop, s.id), mode = (p.settings || {}).redirect || "auto", live = p.widget_seen && Date.now() - new Date(p.widget_seen) < 30 * 864e5, direct = p.manager_url && (mode === "direct" || mode === "auto" && (live || !msgs.length));
-        return { shop: p.name, next: direct ? await handoff(c.req, s, p) : null };
+        let shop = await D.one("cc_shops", { id: p.id }), msgs = await M.sync(shop, s.id), mode = (p.settings || {}).redirect || "auto", live = p.widget_seen && Date.now() - new Date(p.widget_seen) < 30 * 864e5, direct = p.manager_url && mode !== "espace";
+        return { shop: p.name, space: !direct };
       },
       "GET me": async (c) => {
         let { s, p } = await shopSession(c.cookie);
-        await beat(s, "/boutique");
-        let [messages, payments, requests] = await Promise.all([M.sync(p, root(s)), D.q("cc_payments", `project_id=eq.${p.id}&status=eq.paid&select=amount_xof,paid_on,method&order=paid_on.desc&limit=12`), D.q("cc_requests", `project_id=eq.${p.id}&select=subject,body,status,reply,created_at&order=created_at.desc&limit=20`)]);
-        return { shop: pub(p), messages, payments, requests };
+        await beat(s, "/connexion");
+        let g = rightsOf(p), [messages, payments, requests] = await Promise.all([M.sync(p, root(s)), g.abonnement ? D.q("cc_payments", `project_id=eq.${p.id}&status=eq.paid&select=amount_xof,paid_on,method&order=paid_on.desc&limit=12`) : [], g.demandes ? D.q("cc_requests", `project_id=eq.${p.id}&select=subject,body,status,reply,created_at&order=created_at.desc&limit=20`) : []]), shop = pub(p);
+        if (!g.abonnement) for (let k of ["plan", "price_xof", "period", "next_due", "sub_status"]) delete shop[k];
+        return { shop, messages, payments, requests, rights: g, space: ((p.settings || {}).redirect || "auto") === "espace" || !p.manager_url };
       },
       "POST open": async (c) => {
         let { s, p } = await shopSession(c.cookie);
         if (!p.manager_url) throw fail(400, "L\u2019adresse de votre gestionnaire n\u2019est pas encore renseign\xE9e.");
-        return { next: await handoff(c.req, s, p) };
+        let h = (p.health || {}).domain || {}, known = (h.data || {}).embed, embed = known === !0 || known === void 0 || Date.now() - new Date(h.at || 0) > 12e5 ? await H.canEmbed(p.manager_url) : known;
+        return { next: await handoff(c.req, s, p), embed: embed !== !1, origin: new URL(p.manager_url).origin };
       },
       "POST ack": async (c) => {
         let { p } = await shopSession(c.cookie);
@@ -1244,6 +1827,7 @@ S\u2019il vous parvient, les alertes sont pr\xEAtes.` });
       },
       "POST request": async (c) => {
         let { p } = await shopSession(c.cookie);
+        if (!rightsOf(p).demandes) throw fail(403, "Les demandes sont ferm\xE9es pour ce compte.");
         return newRequest(p, c.body);
       },
       "POST logout": async (c) => {
@@ -1335,7 +1919,7 @@ S\u2019il vous parvient, les alertes sont pr\xEAtes.` });
       return await step("messages", () => M.dispatch()), await step("echeances", tick), await step("plateforme", async () => (await H.checkPlatform())[0].pct), await step("boutiques", async () => {
         let st = await settings(), lim = Date.now() - st.tasks.health_minutes * 6e4 + 6e4, l = (await D.q("cc_shops", "status=in.(active,suspended)&limit=1000")).filter((s) => !Object.values(s.health || {}).some((c) => new Date(c.at) > lim)).sort((x, y) => String((x.health.server || {}).at || "").localeCompare(String((y.health.server || {}).at || "")));
         return await runShops(l, end), l.length;
-      }), await step("emails", async () => (await Mail.process(20)).sent || 0), await D.upd("cc_runs", { id: run }, { ended_at: now(), ok, detail: out }), out;
+      }), await step("sauvegarde", () => Bk.daily()), await step("emails", async () => (await Mail.process(20)).sent || 0), await D.upd("cc_runs", { id: run }, { ended_at: now(), ok, detail: out }), out;
     }
     var P = require_page();
     module.exports = async (req, res) => {
@@ -1360,6 +1944,12 @@ S\u2019il vous parvient, les alertes sont pr\xEAtes.` });
         }
         if (route === "page")
           return res.statusCode = 200, res.setHeader("Content-Type", "text/html; charset=utf-8"), res.setHeader("Cache-Control", "no-store"), res.setHeader("X-Robots-Tag", "noindex, nofollow"), res.setHeader("Content-Security-Policy", P.CSP), res.setHeader("X-Frame-Options", "DENY"), res.setHeader("Referrer-Policy", "no-referrer"), res.setHeader("X-Content-Type-Options", "nosniff"), res.end(P.HTML);
+        if (route === "cover") {
+          if (!await A.adminSession(req)) throw fail(401, "Session expir\xE9e.", "auth");
+          let v = await D.one("cc_covers", { project_id: id(u.searchParams.get("id")) });
+          if (!v) throw fail(404, "Aucune image.");
+          return res.statusCode = 200, res.setHeader("Content-Type", v.mime), res.setHeader("Cache-Control", "private, max-age=86400"), res.setHeader("X-Content-Type-Options", "nosniff"), res.setHeader("Content-Security-Policy", "default-src 'none'"), res.end(Buffer.from(v.data, "base64"));
+        }
         if (route === "cron") {
           if (req.method !== "POST" || !await D.rpc("cc_cron_ok", { p_key: String(req.headers["x-tache"] || "") })) throw fail(401, "Non autoris\xE9.");
           return send(res, 200, { ok: !0, ...await work() });
@@ -1462,7 +2052,7 @@ var require_essais = __commonJS({
           await t.unsafe(s), await t`insert into public.cc_migrations (name, sha) values (${f}, ${crypto.createHash("sha256").update(s).digest("hex")})`, log("base :", f, "appliqu\xE9");
         }
       }), await sql.unsafe("notify pgrst, 'reload schema'"), await new Promise((r) => setTimeout(r, 2500));
-      let wipe = () => sql.unsafe("truncate public.cc_admins, public.cc_projects, public.cc_messages, public.cc_notifications, public.cc_logins, public.cc_emails, public.cc_recipients, public.cc_runs, public.cc_errors, public.cc_checks, public.cc_incidents cascade; delete from public.cc_settings where key in ('first','mail','lock','sonde')"), n = 0, last = null, ok = (l, x) => {
+      let wipe = () => sql.unsafe("truncate public.cc_admins, public.cc_projects, public.cc_messages, public.cc_notifications, public.cc_logins, public.cc_emails, public.cc_recipients, public.cc_runs, public.cc_errors, public.cc_checks, public.cc_incidents, public.cc_maintenance, public.cc_backups cascade; delete from public.cc_settings where key in ('first','mail','lock','sonde')"), n = 0, last = null, ok = (l, x) => {
         assert.ok(x, l), n++, log("r\xE9ussi :", l);
       };
       try {
@@ -1507,6 +2097,14 @@ var require_essais = __commonJS({
           let g = await a("file/sign", { project_id: id, name: "essai.png", mime: "image/png", size: 5 }), r = await fetch(g.upload, { method: "PUT", headers: { "Content-Type": "image/png" }, body: "essai" });
           ok("document envoy\xE9", r.ok && (await a("file/done", { id: g.file.id })).status === 200), await a("file/delete", { id: g.file.id });
         }
+        let ov = await a(`overview?from=${day(-29)}&to=${day(0)}`);
+        ok("statistiques par p\xE9riode", ov.status === 200 && ov.now.total.revenue === 6e3 && ov.now.series.length === 30);
+        let de = await a("details");
+        ok("d\xE9tails techniques", de.status === 200 && de.diag.tables.every((x) => x.rls && !x.ouverte)), log("  base", de.diag.version, Math.round(de.diag.taille / 1048576) + " Mo");
+        let sv2 = await a("backup/make", {});
+        ok("sauvegarde", sv2.status === 200), ok("restauration sans effet si rien ne manque", Object.keys((await a("backup/restore", { id: sv2.backup.id, confirm: "RESTAURER" })).restored).length === 0), ok("journal", (await a("events")).events.length > 5), ok("intervention", (await a("maintenance/save", { title: "Essai" })).status === 200);
+        let op = await cl("c/open", {});
+        ok("ouverture du gestionnaire", op.status === 200 && op.next.startsWith("https://www.221.digital/gestionnaire#acces221=")), log("  affichage int\xE9gr\xE9 :", String(op.embed)), ok("isolation des nouvelles routes", (await cl("events")).status === 401 && (await cl("details")).status === 401);
         let n1 = await a("shop/code", { id, username: s.shop.username });
         ok("code du gestionnaire chang\xE9, session ferm\xE9e", n1.status === 200 && (await cl("c/me")).status === 401), ok("ancien code du gestionnaire refus\xE9", (await cl("c/login", { shop: "Essai pr\xE9production", code: s.code })).status === 401), ok("nouveau code du gestionnaire accept\xE9", (await cl("c/login", { shop: "Essai pr\xE9production", code: n1.code })).status === 200), ok("mauvais compte refus\xE9", (await a("shop/code", { id, username: "autre" })).status === 409);
         let c3 = code + "Z9";
@@ -1862,11 +2460,38 @@ delete from public.cc_settings where key = 'gate';
   }
 });
 
+// supabase/centre/005_espace_travail.sql
+var require_espace_travail = __commonJS({
+  "supabase/centre/005_espace_travail.sql"(exports, module) {
+    module.exports = `-- 221 DIGITAL \u2014 5e \xE9tape : images des projets, interventions, sauvegardes, diagnostic. Additif.
+create table public.cc_covers (project_id uuid primary key references public.cc_projects(id) on delete cascade, mime text not null check (mime in ('image/webp','image/jpeg','image/png')), data text not null check (length(data) <= 400000), updated_at timestamptz not null default now());
+create table public.cc_maintenance (
+  id uuid primary key default gen_random_uuid(), project_id uuid references public.cc_projects(id) on delete set null, title text not null check (length(title) between 1 and 160),
+  kind text not null default 'intervention' check (kind in ('intervention','mise_a_jour','correction','controle','migration')), status text not null default 'planned' check (status in ('planned','progress','done','cancelled')),
+  detail text not null default '' check (length(detail) <= 4000), starts_at timestamptz not null default now(), ended_at timestamptz, created_at timestamptz not null default now(), updated_at timestamptz not null default now());
+create index on public.cc_maintenance (starts_at desc);
+create table public.cc_backups (id uuid primary key default gen_random_uuid(), kind text not null check (kind in ('auto','manuelle')), counts jsonb not null default '{}', size int not null default 0, sha text not null, data jsonb not null, created_at timestamptz not null default now());
+create index on public.cc_backups (created_at desc);
+create function public.cc_diag() returns jsonb language plpgsql stable security definer set search_path = '' as $$
+declare j jsonb := '[]'; begin
+  if to_regclass('cron.job') is not null then execute $q$ select coalesce(jsonb_agg(jsonb_build_object('nom', b.jobname, 'rythme', b.schedule, 'actif', b.active, 'dernier', (select jsonb_build_object('statut', d.status, 'debut', d.start_time) from cron.job_run_details d where d.jobid = b.jobid order by d.runid desc limit 1)) order by b.jobname), '[]') from cron.job b where b.jobname like 'centre-%' $q$ into j; end if;
+  return jsonb_build_object('taille', pg_database_size(current_database()), 'version', split_part(current_setting('server_version'), ' ', 1), 'connexions', (select count(*) from pg_stat_activity where datname = current_database()), 'connexions_max', current_setting('max_connections')::int,
+    'demarrage', pg_postmaster_start_time(), 'taches', j,
+    'tables', (select coalesce(jsonb_agg(jsonb_build_object('nom', c.relname, 'lignes', greatest(c.reltuples, 0)::bigint, 'taille', pg_total_relation_size(c.oid), 'rls', c.relrowsecurity, 'ouverte', has_table_privilege('anon', c.oid, 'select') or has_table_privilege('authenticated', c.oid, 'select')) order by pg_total_relation_size(c.oid) desc), '[]')
+      from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind = 'r' and c.relname like 'cc\\_%'),
+    'fichiers', (select jsonb_build_object('nombre', count(*), 'taille', coalesce(sum(size), 0)) from public.cc_files where ready)); end $$;
+do $$ declare t text; begin
+  foreach t in array array['cc_covers','cc_maintenance','cc_backups'] loop execute format('alter table public.%I enable row level security', t); execute format('revoke all on public.%I from anon, authenticated, public', t); execute format('grant select, insert, update, delete on public.%I to service_role', t); end loop; end $$;
+revoke all on function public.cc_diag() from public, anon, authenticated; grant execute on function public.cc_diag() to service_role;
+`;
+  }
+});
+
 // tests/preproduction/entree.js
 var require_entree = __commonJS({
   "tests/preproduction/entree.js"(exports, module) {
     var { essais } = require_essais();
-    module.exports.lancer = (sql, ref) => essais(sql, [["001_centre.sql", require_centre2()], ["002_alertes_communication.sql", require_alertes_communication()], ["004_connexion_un_code.sql", require_connexion_un_code()]], ref);
+    module.exports.lancer = (sql, ref) => essais(sql, [["001_centre.sql", require_centre2()], ["002_alertes_communication.sql", require_alertes_communication()], ["004_connexion_un_code.sql", require_connexion_un_code()], ["005_espace_travail.sql", require_espace_travail()]], ref);
   }
 });
 export default require_entree();

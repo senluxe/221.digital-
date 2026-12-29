@@ -1,12 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
-import { X, Heart, Loader2, Inbox, Check, Copy, Table2 } from 'lucide-react';
+import { X, Loader2, Inbox, Check, Copy, Table2, Globe, Database } from 'lucide-react';
+import { siGithub, siVercel, siSupabase, siPostgresql } from 'simple-icons';
 
 /* ---------- échanges avec le serveur ---------- */
 let reauth = null, onExpired = () => {};
 export const wire = (r, x) => { reauth = r; onExpired = x; };
 export async function api(route, body, retry) {
   let r, j;
-  try { r = await fetch('/api/centre?c=' + route.replace('?', '&'), { method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', headers: { 'X-Centre': '1', 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }); j = await r.json(); }
+  try { r = await fetch('/api/centre?c=' + route.replace('?', '&'), { method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', headers: { 'X-Centre': '1', ...(/^(state|login|setup)$/.test(route) ? { 'X-Cle': location.pathname.split('/')[2] || '' } : {}), 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }); j = await r.json(); }
   catch (e) { throw new Error('Connexion impossible. Vérifiez votre réseau puis réessayez.'); }
   if (r.ok) return j;
   if (j.code === 'reauth' && reauth && !retry && await reauth()) return api(route, body, true);
@@ -68,11 +69,23 @@ export function Table({ cols, rows, onRow, empty, keyOf = (r) => r.id, max = 100
 }
 export const Avatar = ({ name, s = 36 }) => { const h = [...(name || '?')].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 7); return <span className="ava" style={{ width: s, height: s, fontSize: s * 0.36, '--h': h }}>{(name || '?').split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase()}</span>; };
 
-/* ---------- santé : quatre cœurs ---------- */
-export const TARGETS = [['github', 'GitHub'], ['database', 'Base'], ['vercel', 'Vercel'], ['domain', 'Domaine']];
-export const CK = { ok: ['Opérationnel', 'ok'], problem: ['Problème', 'warn'], down: ['Inaccessible', 'bad'], unconfigured: ['Non configuré', 'mute'] };
-export const scoreOf = (h) => TARGETS.filter(([k]) => ((h || {})[k] || {}).status === 'ok').length;
-export const Hearts = ({ h, big }) => { const s = scoreOf(h); return <span className={'hearts' + (big ? ' big' : '')} role="img" aria-label={`Santé ${s} sur 4 : ` + TARGETS.map(([k, l]) => `${l} ${(CK[((h || {})[k] || {}).status] || ['jamais contrôlé'])[0]}`).join(', ')}>{TARGETS.map(([k, l]) => { const st = ((h || {})[k] || {}).status || 'none'; return <span key={k} className={'h-' + st} title={`${l} : ${(CK[st] || ['jamais contrôlé'])[0]}`}><Heart size={big ? 30 : 17} />{big && <small>{l}</small>}</span>; })}{!big && <b>{s}/4</b>}</span>; };
+/* ---------- santé : cinq composants, chacun avec son logo et son pourcentage ---------- */
+export const TARGETS = [['github', 'GitHub'], ['database', 'Base de données'], ['vercel', 'Vercel'], ['domain', 'Domaine et certificat'], ['server', 'Serveur et application']];
+export const CK = { ok: ['Fonctionne', 'ok'], partial: ['Partiel', 'warn'], problem: ['Problème', 'warn'], down: ['En panne', 'bad'], unconfigured: ['À configurer', 'mute'] };
+export const PS = { ok: ['Réussi', 'ok'], warn: ['À surveiller', 'warn'], bad: ['En erreur', 'bad'], none: ['Non vérifié', 'mute'] };
+const pctOf = (c) => c ? c.pct : null;
+export const scoreOf = (h) => Math.round(TARGETS.reduce((a, [k]) => a + (pctOf((h || {})[k]) || 0), 0) / TARGETS.length);
+export const toneOf = (p, bad) => p == null ? 'mute' : p === 100 ? 'ok' : bad || p < 50 ? 'bad' : 'warn';
+const BRAND = { github: [siGithub.path], vercel: [siVercel.path], supabase: [siSupabase.path, '#3ECF8E'], neon: [siPostgresql.path, '#4169E1'] };
+export function Logo({ k, db, s = 22 }) { if (k === 'server') return <img src="/centre/logo-221.webp" alt="" style={{ height: s * 0.82, width: 'auto' }} />; if (k === 'domain') return <Globe size={s} strokeWidth={1.7} aria-hidden="true" />; if (k === 'database' && !db) return <Database size={s} strokeWidth={1.7} aria-hidden="true" />; const [d, c] = BRAND[k === 'database' ? db : k]; return <svg width={s} height={s} viewBox="0 0 24 24" aria-hidden="true"><path d={d} fill={c || 'currentColor'} /></svg>; }
+/* Anneau découpé en autant de segments que de contrôles */
+export function Ring({ k, c, db, s = 76, label, pct = pctOf(c), parts = (c || {}).parts || [] }) {
+  const r = s / 2 - 4, C = 2 * Math.PI * r, n = Math.max(1, parts.length), g = n > 1 ? Math.min(5, C / n / 4) : 0, seg = C / n; const bad = parts.some((p) => p.s === 'bad');
+  return <span className={'ring t-' + toneOf(pct, bad)} role="img" aria-label={`${label || (TARGETS.find((t) => t[0] === k) || [])[1]} : ${pct == null ? 'non vérifié' : pct + ' %'}`}><span style={{ width: s, height: s }}><svg width={s} height={s}>{(parts.length ? parts : [{ s: pct == null ? 'none' : pct === 100 ? 'ok' : 'warn' }]).map((p, i) => <circle key={i} className={'p-' + p.s} cx={s / 2} cy={s / 2} r={r} fill="none" strokeWidth={s > 50 ? 5 : 3.5} strokeDasharray={`${seg - g} ${C - seg + g}`} strokeDashoffset={-(seg * i + g / 2)} transform={`rotate(-90 ${s / 2} ${s / 2})`} />)}</svg><Logo k={k} db={db} s={s * 0.38} /></span><b>{pct == null ? '—' : pct + ' %'}</b></span>;
+}
+const dbk = (h, s) => s && s.db_kind && s.db_kind !== 'none' ? s.db_kind : { Neon: 'neon', Supabase: 'supabase' }[(((h || {}).database || {}).data || {}).engine];
+export const Rings = ({ h, shop, s = 76 }) => <span className="rings">{TARGETS.map(([k]) => <Ring key={k} k={k} c={(h || {})[k]} db={dbk(h, shop)} s={s} />)}</span>;
+export const Dots = ({ h }) => { const p = scoreOf(h); return <span className="dots" role="img" aria-label={`Santé ${p} %`}>{TARGETS.map(([k]) => { const c = (h || {})[k]; return <i key={k} className={'t-' + toneOf(pctOf(c), c && c.parts && c.parts.some((x) => x.s === 'bad'))} />; })}<b>{p} %</b></span>; };
 
 /* ---------- graphiques ---------- */
 const nice = (m) => { if (m <= 4) return 4; const p = 10 ** Math.floor(Math.log10(m)), x = m / p; return (x <= 1 ? 1 : x <= 2 ? 2 : x <= 4 ? 4 : x <= 5 ? 5 : x <= 8 ? 8 : 10) * p; };

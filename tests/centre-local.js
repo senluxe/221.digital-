@@ -9,15 +9,15 @@ function start(port = 4400) {
   const supa = http.createServer((q, s) => {
     const chunks = []; q.on('data', (c) => chunks.push(c)).on('end', () => {
       const data = Buffer.concat(chunks);
-      if (q.url.startsWith('/storage/v1')) { const j = (o) => { s.setHeader('Content-Type', 'application/json'); s.setHeader('Access-Control-Allow-Origin', '*'); s.setHeader('Access-Control-Allow-Headers', '*'); s.setHeader('Access-Control-Allow-Methods', '*'); s.end(JSON.stringify(o)); }; const p = q.url.split('centre-prive/')[1]; if (q.method === 'OPTIONS') return j({}); if (q.url.includes('/upload/sign/') && q.method === 'POST') return j({ url: '/object/upload/sign/centre-prive/' + p + '?token=t' }); if (q.method === 'PUT') { files.set(p.split('?')[0], data); return j({}); } if (q.method === 'DELETE') return j([]); if (q.url.includes('/info/')) { if (!files.has(p)) { s.statusCode = 404; return j({}); } return j({ size: 1 }); } if (q.method === 'POST') return j({ signedURL: '/object/read/centre-prive/' + p + '?token=t' }); s.end(files.get(p.split('?')[0]) || ''); return; }
+      if (q.url.startsWith('/storage/v1')) { const j = (o) => { s.setHeader('Content-Type', 'application/json'); s.setHeader('Access-Control-Allow-Origin', '*'); s.setHeader('Access-Control-Allow-Headers', '*'); s.setHeader('Access-Control-Allow-Methods', '*'); s.end(JSON.stringify(o)); }; const p = q.url.split('centre-prive/')[1]; if (q.method === 'OPTIONS') return j({}); if (q.url.includes('/upload/sign/') && q.method === 'POST') return j({ url: '/object/upload/sign/centre-prive/' + p + '?token=t' }); if (q.method === 'PUT') { files.set(p.split('?')[0], data); return j({}); } if (q.method === 'DELETE') return j([]); if (q.url.endsWith('/bucket/centre-prive')) return j({ id: 'centre-prive' }); if (q.url.includes('/info/')) { if (!files.has(p)) { s.statusCode = 404; return j({}); } return j({ size: 1 }); } if (q.method === 'POST') return j({ signedURL: '/object/read/centre-prive/' + p + '?token=t' }); s.end(files.get(p.split('?')[0]) || ''); return; }
       const r = http.request({ port: 5545, path: q.url.replace('/rest/v1', ''), method: q.method, headers: { ...q.headers, host: 'x' } }, (x) => { s.writeHead(x.statusCode, x.headers); x.pipe(s); }); r.on('error', () => { s.statusCode = 502; s.end('{}'); }); r.end(data);
     });
   }).listen(port + 1);
-  process.env.SUPABASE_URL = `http://localhost:${port + 1}`; process.env.SUPABASE_SECRET_KEY = jwt('service_role'); process.env.LOCAL_STORE_DIR = process.env.LOCAL_STORE_DIR || '/tmp/ccblob';
-  const api = require('../api/centre'); const T = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css' };
+  process.env.SUPABASE_URL = `http://localhost:${port + 1}`; process.env.SUPABASE_SECRET_KEY = jwt('service_role'); process.env.CC_SITE = process.env.CC_SITE || 'non'; process.env.LOCAL_STORE_DIR = process.env.LOCAL_STORE_DIR || '/tmp/ccblob';
+  const api = require('../api/centre'); const T = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp' };
   const web = http.createServer((q, s) => {
-    const u = new URL(q.url, 'http://x'); if (u.pathname.startsWith('/api/centre')) return api(q, s);
-    let f = { '/centre-221': '/centre/index.html', '/boutique': '/centre/boutique.html' }[u.pathname] || u.pathname; f = path.join(root, f);
+    const u = new URL(q.url, 'http://x'); if (u.pathname.startsWith('/api/centre')) return api(q, s); if (u.pathname.startsWith('/x/')) { q.url = '/api/centre?c=page&k=' + u.pathname.slice(3); return api(q, s); }
+    let f = { '/boutique': '/centre/boutique.html' }[u.pathname] || u.pathname; f = path.join(root, f);
     if (!f.startsWith(root) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { s.statusCode = 404; return s.end('404'); } s.setHeader('Content-Type', T[path.extname(f)] || 'application/octet-stream'); fs.createReadStream(f).pipe(s);
   }).listen(port);
   return { web, supa, jwt, base: `http://localhost:${port}`, close: () => { web.close(); supa.close(); web.closeAllConnections(); supa.closeAllConnections(); } };

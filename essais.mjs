@@ -1534,7 +1534,7 @@ var require_essais = __commonJS({
           await t.unsafe(s), await t`insert into public.cc_migrations (name, sha) values (${f}, ${crypto.createHash("sha256").update(s).digest("hex")})`, log("base :", f, "appliqu\xE9");
         }
       }), await sql.unsafe("notify pgrst, 'reload schema'"), await new Promise((r) => setTimeout(r, 2500));
-      let wipe = () => sql.unsafe("truncate public.cc_admins, public.cc_projects, public.cc_messages, public.cc_notifications, public.cc_logins, public.cc_emails, public.cc_recipients, public.cc_runs, public.cc_errors, public.cc_checks, public.cc_incidents cascade; delete from public.cc_settings where key in ('first','mail','lock','sonde')"), n = 0, ok = (l, x) => {
+      let wipe = () => sql.unsafe("truncate public.cc_admins, public.cc_projects, public.cc_messages, public.cc_notifications, public.cc_logins, public.cc_emails, public.cc_recipients, public.cc_runs, public.cc_errors, public.cc_checks, public.cc_incidents cascade; delete from public.cc_settings where key in ('first','mail','lock','sonde')"), n = 0, last = null, ok = (l, x) => {
         assert.ok(x, l), n++, log("r\xE9ussi :", l);
       };
       try {
@@ -1542,7 +1542,7 @@ var require_essais = __commonJS({
         let [{ value }] = await sql`select value from public.cc_settings where key = 'gate'`, [{ cc_first_code: first }] = await sql`select public.cc_first_code()`, code = crypto.randomBytes(12).toString("hex") + "Aa1!", day = (d) => new Date(Date.now() + d * 864e5).toISOString().slice(0, 10), rid = () => crypto.randomUUID(), jar = (key = value.path) => {
           let c = {};
           return async (route, b2) => {
-            let r = await appel(route, b2, Object.entries(c).map((x) => x.join("=")).join("; "), key);
+            let r = last = await appel(route, b2, Object.entries(c).map((x) => x.join("=")).join("; "), key);
             for (let k of r.set) {
               let [m, v] = k.split(";")[0].split("=");
               c[m] = v;
@@ -1585,7 +1585,10 @@ var require_essais = __commonJS({
         }
         return log(n + " essais r\xE9ussis."), { ok: !0, n, out };
       } catch (e) {
-        return log("\xE9chec \u2014", String(e.message).slice(0, 300)), { ok: !1, n, out };
+        log("\xE9chec \u2014", String(e.message).slice(0, 300), "| derni\xE8re r\xE9ponse :", JSON.stringify({ status: last && last.status, error: last && last.error }));
+        let er = await sql`select source, message from public.cc_errors order by created_at desc limit 5`.catch(() => []);
+        for (let x of er) log("journal :", x.source, x.message);
+        return { ok: !1, n, out };
       } finally {
         await wipe().catch(() => {
         });

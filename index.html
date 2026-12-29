@@ -209,6 +209,11 @@ h1, h2, h3, h4 { font-family: 'Space Grotesk', sans-serif; line-height: 1.15; le
 .nav-link.is-active::after, .nav-link:hover::after { transform: scaleX(1); }
 .header-actions { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
 .lbl-short { display: none; }
+.btn-login { background: rgba(255,255,255,0.08); color: #fff; border: 1.5px solid rgba(255,255,255,0.34); gap: 8px; }
+.btn-login:hover { background: #fff; color: #0B1122; border-color: #fff; }
+.btn-login svg { width: 16px; height: 16px; flex-shrink: 0; }
+.btn-login:hover svg { transform: none; }
+.mobile-menu .btn-login { margin-bottom: 0; }
 .burger {
   display: none; width: 44px; height: 44px; border-radius: 10px;
   background: rgba(255,255,255,0.05); border: 1px solid var(--line-dark); cursor: pointer;
@@ -282,11 +287,14 @@ h1, h2, h3, h4 { font-family: 'Space Grotesk', sans-serif; line-height: 1.15; le
   .brand img { height: 28px; }
   .header-inner { gap: 12px; }
   .header-actions .btn-sm { padding: 11px 14px; font-size: 12px; }
+  .header-actions .btn-primary { display: none; }
 }
 @media (max-width: 400px) {
   .lbl-long { display: none; }
   .lbl-short { display: inline; }
-  .brand img { height: 25px; }
+  .brand img { height: 22px; }
+  .header-actions .btn-login { padding: 10px 11px; font-size: 11px; letter-spacing: .02em; }
+  .header-actions { gap: 8px; }
 }
 
 /* ==========================================================================
@@ -1036,6 +1044,7 @@ body.modal-open { overflow: hidden; }
       </ul>
     </nav>
     <div class="header-actions">
+      <a class="btn btn-login btn-sm" href="/connexion"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/></svg><span>Se connecter</span></a>
       <button type="button" class="btn btn-primary btn-sm" data-open-form data-source="Header">
         <span class="lbl-long">Démarrer un projet</span><span class="lbl-short">Démarrer</span>
       </button>
@@ -1061,6 +1070,7 @@ body.modal-open { overflow: hidden; }
           </button>
         </li>
       </ul>
+      <a class="btn btn-login" href="/connexion"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/></svg>Se connecter</a>
       <button type="button" class="btn btn-primary" data-open-form data-source="Menu mobile">Démarrer un projet
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
       </button>

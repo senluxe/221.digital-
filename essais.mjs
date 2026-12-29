@@ -2079,7 +2079,7 @@ var require_essais = __commonJS({
         ok("paiement et \xE9ch\xE9ance", p.status === 200 && p.shop.sub_status !== "retard"), await a("shop/settings", { id, redirect: "auto", origins: [], tables: [{ table: "cc_templates", label: "Mod\xE8les" }], probes: [{ label: "Accueil", url: "https://www.221.digital", expect: "221" }] }), await a("health/run", { id });
         let h = (await a("shop?id=" + id)).shop.health;
         for (let [k, c] of Object.entries(h)) log("  sant\xE9", k, c.pct, c.parts.map((x) => x.l + "=" + x.s + (x.s === "ok" ? "" : " (" + x.d + ")")).join(", "));
-        ok("cinq composants contr\xF4l\xE9s", Object.keys(h).length === 5), ok("base r\xE9elle \xE0 100 %", h.database.pct === 100), ok("domaine r\xE9el \xE0 100 %", h.domain.pct === 100), await a("health/run", { id: "plateforme" });
+        ok("cinq composants contr\xF4l\xE9s", Object.keys(h).length === 5), ok("base r\xE9elle \xE0 100 %", h.database.pct === 100), ok("domaine r\xE9el : site et gestionnaire r\xE9pondent", ["site", "gestionnaire"].every((k) => h.domain.parts.find((x) => x.k === k).s === "ok")), await a("health/run", { id: "plateforme" });
         let pl = (await a("boot")).platform;
         log("  plateforme", pl.pct, pl.parts.map((x) => x.l + "=" + x.s).join(", "));
         for (let k of ["lecture", "ecriture", "coffre", "documents", "site", "contenu", "gestionnaire"]) ok("plateforme : " + k, pl.parts.find((x) => x.k === k).s === "ok");

@@ -1,5 +1,5 @@
 {
-  "buildCommand": "node scripts/build-centre.js && node scripts/migrer-centre.js && node scripts/essai-preproduction.js",
+  "buildCommand": "node scripts/build-centre.js && node scripts/migrer-centre.js",
   "outputDirectory": ".",
   "cleanUrls": false,
   "trailingSlash": false,

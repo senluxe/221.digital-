@@ -376,7 +376,8 @@ var require_health = __commonJS({
     var cert = (host) => new Promise((ok, ko) => {
       let s = tls.connect({ host, port: 443, servername: host, timeout: 8e3 }, () => {
         let c = s.getPeerCertificate();
-        s.end(), ok({ valid_to: new Date(c.valid_to).toISOString(), issuer: (c.issuer || {}).O || "" });
+        if (s.end(), !c || !c.valid_to) return ko(Object.assign(new Error("illisible"), { illisible: !0 }));
+        ok({ valid_to: new Date(c.valid_to).toISOString(), issuer: (c.issuer || {}).O || "" });
       });
       s.on("error", ko), s.on("timeout", () => {
         s.destroy(), ko(new Error("d\xE9lai d\xE9pass\xE9"));
@@ -402,8 +403,8 @@ var require_health = __commonJS({
           let c2;
           try {
             c2 = await cert(host);
-          } catch {
-            return P("ssl", "Certificat de s\xE9curit\xE9", "bad", "Certificat invalide ou absent", "critical");
+          } catch (e) {
+            return e.illisible ? P("ssl", "Certificat de s\xE9curit\xE9", "none", "Date d\u2019expiration illisible depuis ce serveur") : P("ssl", "Certificat de s\xE9curit\xE9", "bad", "Certificat invalide ou absent", "critical");
           }
           let days = Math.floor((new Date(c2.valid_to) - Date.now()) / 864e5);
           return Object.assign(data, { ssl_days: days, ssl_until: c2.valid_to, issuer: c2.issuer }), days < 3 ? P("ssl", "Certificat de s\xE9curit\xE9", "bad", `Expire dans ${days} jour(s)`) : days < 10 ? P("ssl", "Certificat de s\xE9curit\xE9", "warn", `Expire dans ${days} jours`) : `Valide encore ${days} jours`;

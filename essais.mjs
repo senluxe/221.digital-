@@ -1525,7 +1525,7 @@ var require_essais = __commonJS({
     module.exports.essais = async function(sql, files, ref) {
       let out = [], log = (...x) => out.push(x.join(" "));
       if (!process.env.SUPABASE_URL.includes(ref)) throw new Error("Base inattendue : essais refus\xE9s.");
-      process.env.CC_SITE = process.env.CC_SITE || "https://www.221.digital", await sql.unsafe("create table if not exists public.cc_migrations (name text primary key, sha text not null, applied_at timestamptz not null default now()); alter table public.cc_migrations enable row level security; revoke all on public.cc_migrations from anon, authenticated, public;"), await sql.begin(async (t) => {
+      await sql.unsafe("create table if not exists public.cc_migrations (name text primary key, sha text not null, applied_at timestamptz not null default now()); alter table public.cc_migrations enable row level security; revoke all on public.cc_migrations from anon, authenticated, public;"), await sql.begin(async (t) => {
         for (let [f, s] of files) {
           if ((await t`select 1 from public.cc_migrations where name = ${f}`).length) {
             log("base :", f, "d\xE9j\xE0 appliqu\xE9");

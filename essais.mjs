@@ -1,4 +1,4 @@
-import { createRequire } from 'node:module'; const require = createRequire('file:///essais.js');
+import { Buffer } from 'node:buffer'; import process from 'node:process'; import { createRequire } from 'node:module'; const require = createRequire('file:///essais.js');
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __require = /* @__PURE__ */ ((x) => typeof require < "u" ? require : typeof Proxy < "u" ? new Proxy(x, {
   get: (a, b) => (typeof require < "u" ? require : a)[b]

@@ -10,8 +10,8 @@
   const E = (s) => esc(s);
   const api = (p, o) => Store221.api(p, o);
   const viewer = () => Store221.role === 'viewer';
-  const GITHUB_URL = 'https://github.com/pape2000/221-DIGITAL';
-  const VERCEL_URL = 'https://vercel.com/221-digital/221-digital';
+  const GITHUB_URL = 'https://github.com/senluxe/221.digital-';
+  const VERCEL_URL = 'https://vercel.com/221-luxury/221.digital-';
   const MANAGER_URL = 'https://www.221.digital/gestionnaire';
   const SITE_URL = 'https://www.221.digital/';
 

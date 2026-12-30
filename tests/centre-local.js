@@ -17,9 +17,9 @@ function start(port = 4400) {
   const api = require('../api/centre'), legacy = require('../api/index'), gestion = require('../api/gestion'); const T = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.woff2': 'font/woff2' };
   const web = http.createServer((q, s) => {
     const u = new URL(q.url, 'http://x'); if (u.pathname.startsWith('/api/centre')) return api(q, s); if (u.pathname === '/api/gestion') return gestion(q, s); if (u.pathname === '/admin') { q.url = '/api/centre?c=page&' + u.search.slice(1); return api(q, s); }
-    if (u.pathname.startsWith('/api/')) { return legacy(q, s); }
-    let f = { '/boutique': '/centre/boutique.html', '/connexion': '/centre/boutique.html', '/gestionnaire': '/gestionnaire/index.html', '/gestionnaire/': '/gestionnaire/index.html', '/': '/index.html' }[u.pathname] || u.pathname; f = path.join(root, f);
-    if (!f.startsWith(root) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { s.statusCode = 404; return s.end('404'); } s.setHeader('Content-Type', T[path.extname(f)] || 'application/octet-stream'); fs.createReadStream(f).pipe(s);
+    if (u.pathname.startsWith('/api/')) { return legacy(q, s); } const gm = /^\/gestionnaire(?:\/([^/]*))?$/.exec(u.pathname); if (gm) { q.url = '/api/index?r=g/' + (gm[1] || 'page'); return legacy(q, s); }
+    let f = { '/boutique': '/centre/boutique.html', '/connexion': '/centre/boutique.html', '/': '/index.html' }[u.pathname] || u.pathname; f = path.join(root, 'public', f);
+    if (!f.startsWith(path.join(root, 'public')) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { s.statusCode = 404; return s.end('404'); } s.setHeader('Content-Type', T[path.extname(f)] || 'application/octet-stream'); fs.createReadStream(f).pipe(s);
   }).listen(port);
   return { web, supa, jwt, base: `http://localhost:${port}`, close: () => { web.close(); supa.close(); web.closeAllConnections(); supa.closeAllConnections(); } };
 }

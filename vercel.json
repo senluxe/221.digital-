@@ -1,6 +1,6 @@
 {
   "buildCommand": "node scripts/build-centre.js && node scripts/migrer-centre.js",
-  "outputDirectory": ".",
+  "outputDirectory": "public",
   "cleanUrls": false,
   "trailingSlash": false,
   "rewrites": [
@@ -18,7 +18,11 @@
     },
     {
       "source": "/gestionnaire",
-      "destination": "/gestionnaire/index.html"
+      "destination": "/api/index?r=g/page"
+    },
+    {
+      "source": "/gestionnaire/:f",
+      "destination": "/api/index?r=g/:f"
     },
     {
       "source": "/robots.txt",
@@ -167,7 +171,8 @@
       "maxDuration": 30,
       "regions": [
         "iad1"
-      ]
+      ],
+      "includeFiles": "gestionnaire/**"
     },
     "api/gestion.js": {
       "maxDuration": 30,

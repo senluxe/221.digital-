@@ -682,7 +682,7 @@ const Store221 = (() => {
     const d = Object.assign({}, DEFAULTS, data || {}); delete d.assets;
     d.speed = Math.min(10, Math.max(1, parseInt(d.speed, 10) || 5));
     d.logos = (Array.isArray(d.logos) ? d.logos : []).filter((l) => l && l.src).map((l, i) => ({
-      id: String(l.id || 'logo-' + Date.now() + '-' + i), name: String(l.name || ''), src: String(l.src), wide: !!l.wide,
+      id: String(l.id || 'logo-' + Date.now() + '-' + i), name: String(l.name || ''), src: String(l.src), wide: !!l.wide, ...(l.sombre ? { orig: String(l.orig || ''), clair: String(l.clair || ''), sombre: String(l.sombre) } : {}),
     }));
     const used = new Set();
     let next = 1;
@@ -700,7 +700,7 @@ const Store221 = (() => {
     /* Clients (logo, nom, sous-nom, description) et avis liés à un client (texte, étoiles) */
     d.clients = (Array.isArray(d.clients) ? d.clients : []).filter((c) => c && c.name).map((c, i) => ({
       id: String(c.id || 'c-' + Date.now() + '-' + i), name: String(c.name), sub: String(c.sub || ''), desc: String(c.desc || ''),
-      logo: c.logo ? String(c.logo) : '', black: !!c.black, alt: String(c.alt || ''),
+      logo: c.logo ? String(c.logo) : '', black: !!c.black, alt: String(c.alt || ''), ...(c.sombre ? { orig: String(c.orig || ''), clair: String(c.clair || ''), sombre: String(c.sombre) } : {}),
     }));
     const ids = new Set(d.clients.map((c) => c.id));
     d.reviews = (Array.isArray(d.reviews) ? d.reviews : []).filter((r) => r && r.text && ids.has(String(r.clientId))).map((r, i) => ({

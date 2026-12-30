@@ -11,3 +11,6 @@ fs.writeFileSync('centre/boutique.html', tete('boutique', 'Connexion — 221 Dig
 fs.writeFileSync('lib/centre/page.js', `'use strict';\n/* Page de l'administration, servie par le serveur. Écrite par scripts/build-centre.js : ne pas modifier à la main. */\nmodule.exports.HTML = ${JSON.stringify(tete('app', 'Administration centrale — 221 Digital'))};\nmodule.exports.CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: https:; connect-src 'self' https://*.supabase.co; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";\n`);
 buildSync({ entryPoints: ['src/centre/module.js'], bundle: true, minify: true, format: 'iife', target: ['es2020', 'chrome105', 'safari16'], outfile: 'centre/221.js', legalComments: 'none' });
 for (const f of fs.readdirSync('centre/assets')) console.log(f, Math.round(fs.statSync(A + f).size / 1024) + ' Ko');
+/* Seuls ces fichiers sont mis en ligne. Le code du serveur, les scripts SQL, les sources et le gestionnaire n'y figurent pas. */
+fs.rmSync('public', { recursive: true, force: true }); fs.mkdirSync('public');
+for (const f of ['index.html', 'favicon.ico', 'schema.js', 'sections-render.js', 'sections.css', 'centre']) fs.cpSync(f, 'public/' + f, { recursive: true });

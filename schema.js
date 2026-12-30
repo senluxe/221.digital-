@@ -83,12 +83,14 @@
   function defaultSettings() {
     return normalizeSettings({});
   }
+  /* Logo de la marque : original et versions, seulement des images envoyées par le gestionnaire */
+  const marque = (m) => { const v = (x) => /^\/api\/media\/[a-f0-9]{20}\.\w+$/.test(x || '') ? x : ''; return m && v(m.sombre) ? { orig: v(m.orig), clair: v(m.clair), sombre: v(m.sombre) } : null; };
   function normalizeSettings(s) {
     s = s || {}; const pub = s.public || {}, prv = s.private || {};
     const idn = pub.identity || {}, seo = pub.seo || {}, pb = pub.publication || {}, fm = pub.forms || {}, sd = prv.sectionDefaults || {};
     return {
       public: {
-        identity: { name: str(idn.name, 120), tagline: str(idn.tagline, 200), email: str(idn.email, 160), phone: str(idn.phone, 60), whatsapp: str(idn.whatsapp, 60), address: str(idn.address, 240), themeColor: /^#[0-9a-f]{6}$/i.test(idn.themeColor || '') ? idn.themeColor : '' },
+        identity: { name: str(idn.name, 120), tagline: str(idn.tagline, 200), email: str(idn.email, 160), phone: str(idn.phone, 60), whatsapp: str(idn.whatsapp, 60), address: str(idn.address, 240), themeColor: /^#[0-9a-f]{6}$/i.test(idn.themeColor || '') ? idn.themeColor : '', logo: marque(idn.logo), symbole: marque(idn.symbole) },
         seo: { title: str(seo.title, 160), description: str(seo.description, 400), keywords: str(seo.keywords, 400), ogImage: str(seo.ogImage, 400), canonical: /^(https?:\/\/[^\s]+)?$/.test(seo.canonical || '') ? str(seo.canonical, 300) : '', noindex: !!seo.noindex, jsonLd: !!seo.jsonLd, robotsExtra: str(seo.robotsExtra, 2000) },
         publication: { pollSeconds: num(pb.pollSeconds, 10, 300, 30), maintenance: !!pb.maintenance, maintenanceTitle: str(pb.maintenanceTitle, 160), maintenanceText: str(pb.maintenanceText, 600) },
         forms: { serviceId: str(fm.serviceId, 80), templateId: str(fm.templateId, 80), publicKey: str(fm.publicKey, 80), toEmail: str(fm.toEmail, 160) },

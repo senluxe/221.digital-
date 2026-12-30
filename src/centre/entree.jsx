@@ -11,7 +11,7 @@ export function Champ({ label, value, on, icon: I, auto, ...p }) { const id = us
 /* etat : '' | 'attente' | 'ok' */
 export function Entree({ titre, texte, err, etat, action, actionEtat, pied, children, envoyer, lien }) {
   const c = useRef(); useEffect(() => { if (err && c.current) { c.current.classList.remove('en-s'); void c.current.offsetWidth; c.current.classList.add('en-s'); const i = c.current.querySelector('input[type=password],input'); if (i) i.focus(); } }, [err]);
-  const logo = <img src="/centre/logo.webp" width="900" height="183" alt="221 Digital" />;
+  const logo = <img src="/api/marque/sombre" width="900" height="183" alt="221 Digital" />;
   return <div className="en"><Pistes /><header className="en-h">{lien ? <a href={lien} aria-label="Retour au site 221 Digital">{logo}</a> : logo}</header>
     <main ref={c} className={'en-c' + (etat === 'ok' ? ' en-ok' : '')}><form onSubmit={(e) => { e.preventDefault(); if (!etat) envoyer(); }} noValidate={false}><h1>{titre}</h1><p>{texte}</p>{children}
       <div className="en-e" role="alert">{err && <span><TriangleAlert size={16} />{err}</span>}</div>

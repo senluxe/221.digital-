@@ -3,3 +3,4 @@ centre/assets/
 .env*
 .vercel/
 centre/221.js
+public/

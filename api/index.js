@@ -66,8 +66,15 @@ module.exports = async (req, res) => {
       if (!m) { res.statusCode = 404; return res.end('Not found'); }
       const ext = parts[1].split('.').pop(); const type = { webp: 'image/webp', png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif' }[ext];
       res.statusCode = 200; res.setHeader('Content-Type', type); res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader('Content-Security-Policy', "default-src 'none'"); res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.setHeader('Content-Security-Policy', "default-src 'none'"); res.setHeader('Cache-Control', 'public, max-age=31536000, s-maxage=31536000, immutable');   // le nom dépend du contenu : gardé par le réseau de diffusion, sans relire le stockage
       return res.end(m.buf);
+    }
+    /* Logo de la marque : une seule adresse pour toute la plateforme, donc un seul changement à faire */
+    if (parts[0] === 'marque' && ['clair', 'sombre', 'symbole'].includes(parts[1]) && req.method === 'GET') {
+      const idn = ((((await C.readContent()).data || {}).settings || {}).public || {}).identity || {}, v = parts[1] === 'symbole' ? (idn.symbole || {}).sombre : (idn.logo || {})[parts[1]], id = /^\/api\/media\/([a-f0-9]{20}\.\w+)$/.exec(v || '');
+      res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=60, stale-while-revalidate=86400'); res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin'); res.setHeader('X-Content-Type-Options', 'nosniff');
+      const m = id && await C.getMedia(id[1]); if (!m) { res.statusCode = 302; res.setHeader('Location', parts[1] === 'symbole' ? '/centre/logo-221.webp' : '/centre/logo.webp'); return res.end(); }
+      res.statusCode = 200; res.setHeader('Content-Type', { webp: 'image/webp', png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif' }[id[1].split('.').pop()]); return res.end(m.buf);
     }
     if (route === 'hit' && req.method === 'POST') {
       const day = new Date().toISOString().slice(0, 10);
@@ -85,6 +92,15 @@ module.exports = async (req, res) => {
       const urls = ['/', '/#projets', '/#faq', '/#contact'].slice(0, 1);
       res.statusCode = 200; res.setHeader('Content-Type', 'application/xml; charset=utf-8'); res.setHeader('Cache-Control', 'public, s-maxage=3600');
       return res.end('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + urls.map((u) => `  <url><loc>${SITE}${u}</loc><lastmod>${lastmod}</lastmod></url>`).join('\n') + '\n</urlset>\n');
+    }
+
+    /* ======== GESTIONNAIRE D'ORIGINE : ses fichiers ne sont envoyés qu'à une session ouverte ======== */
+    if (parts[0] === 'g' && req.method === 'GET') {
+      const f = parts[1] || 'page', T = { 'admin.css': 'text/css', 'settings.css': 'text/css', 'sections.js': 'text/javascript', 'settings.js': 'text/javascript', 'templates.js': 'text/javascript', page: 'text/html' }[f];
+      if (!T || parts.length > 2) { res.statusCode = 404; return res.end('Introuvable'); }
+      const ouvert = !!(await auth.getSession(req)); if (!ouvert && f !== 'page') { res.statusCode = 404; return res.end('Introuvable'); }
+      res.statusCode = 200; res.setHeader('Content-Type', T + '; charset=utf-8'); res.setHeader('Cache-Control', 'private, no-store'); res.setHeader('X-Robots-Tag', 'noindex, nofollow'); res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+      return res.end(require('fs').readFileSync(require('path').join(__dirname, '..', 'gestionnaire', f === 'page' ? (ouvert ? 'index.html' : 'connexion.html') : f)));
     }
 
     /* ======== AUTHENTIFICATION ======== */

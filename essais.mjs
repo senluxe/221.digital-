@@ -46,7 +46,7 @@ var require_db = __commonJS({
       return cfg().url + "/storage/v1" + d.signedURL + (name ? "&download=" + e(name) : "");
     }
     var objectInfo = (path) => call("/storage/v1/object/info/centre-prive/" + path), bucket = () => call("/storage/v1/bucket/centre-prive"), removeFile = (path) => call("/storage/v1/object/centre-prive", { method: "DELETE", body: { prefixes: [path] } });
-    module.exports = { env, fail, cfg, q, one, ins, up, upd, del, rpc, e, signUpload, signRead, objectInfo, removeFile, bucket };
+    module.exports = { env, fail, cfg, call, q, one, ins, up, upd, del, rpc, e, signUpload, signRead, objectInfo, removeFile, bucket };
   }
 });
 
@@ -143,7 +143,7 @@ var require_auth = __commonJS({
 var require_alerts = __commonJS({
   "lib/centre/alerts.js"(exports, module) {
     "use strict";
-    var D = require_db(), COMP = { github: "D\xE9p\xF4t de code", database: "Base de donn\xE9es", vercel: "H\xE9bergement", domain: "Domaine et certificat", server: "Serveur et application" }, KINDS = { incident: "Probl\xE8mes techniques", deploy: "\xC9checs de d\xE9ploiement", connection: "Connexions aux infrastructures", resolved: "Probl\xE8mes r\xE9solus", payment: "\xC9ch\xE9ances et retards de paiement", request: "Demandes des clients", security: "Alertes de s\xE9curit\xE9", note: "Rappels de vos notes" }, when = (d) => new Date(d || Date.now()).toLocaleString("fr-FR", { timeZone: "Africa/Dakar", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }), kindOf = (target, part) => target === "vercel" && part === "deploiement" ? "deploy" : ["acces", "projet", "api", "connexion"].includes(part) ? "connection" : "incident";
+    var D = require_db(), COMP = { github: "D\xE9p\xF4t de code", database: "Base de donn\xE9es", vercel: "H\xE9bergement", domain: "Domaine et certificat", server: "Serveur et application" }, KINDS = { incident: "Probl\xE8mes techniques", deploy: "\xC9checs de d\xE9ploiement", connection: "Connexions aux infrastructures", resolved: "Probl\xE8mes r\xE9solus", payment: "Renouvellements, \xE9ch\xE9ances et retards", request: "Demandes des clients", security: "Alertes de s\xE9curit\xE9", note: "Rappels personnalis\xE9s et rappels de notes", quota: "Quotas et limites des services" }, when = (d) => new Date(d || Date.now()).toLocaleString("fr-FR", { timeZone: "Africa/Dakar", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }), kindOf = (target, part) => target === "vercel" && part === "deploiement" ? "deploy" : ["acces", "projet", "api", "connexion"].includes(part) ? "connection" : "incident";
     async function mail({ kind, severity, subject, body, dedupe, incident_id }) {
       let rows = (await D.q("cc_recipients", "active=is.true&select=email,kinds,critical")).filter((t) => severity === "critical" && t.critical || t.kinds.includes(kind)).map((t) => ({ recipient: t.email, kind, severity, subject, body, incident_id: incident_id || null, dedupe: dedupe + ":" + t.email }));
       return rows.length && await D.ins("cc_emails", rows, "dedupe"), rows.length;
@@ -555,7 +555,31 @@ var require_rythme = __commonJS({
       return m.mode === "recurring" && n === 1 && ["day", "week"].includes(r.unit || "day") && r.days && r.days.length && r.days.length < 5 && r.days.join() !== "6,7" ? t = "Chaque " + r.days.map((d) => J[d]).join(", ").replace(/, ([^,]*)$/, " et $1") : r.days && r.days.length && r.days.length < 7 && (t += r.days.join() === "1,2,3,4,5" ? ", en semaine" : r.days.join() === "6,7" ? ", le week-end" : r.days.length > 4 ? ", sauf le " + [1, 2, 3, 4, 5, 6, 7].filter((d) => !r.days.includes(d)).map((d) => J[d]).join(" et le ") : ", " + r.days.map((d) => J[d]).join(", ")), r.from && r.to && r.from !== r.to && (t += `, de ${r.from} \xE0 ${r.to}`), t;
     }
     var TZ = { "Africa/Dakar": "Dakar (GMT)", "Africa/Abidjan": "Abidjan (GMT)", "Africa/Casablanca": "Casablanca", "Africa/Douala": "Douala, Libreville", "Europe/Paris": "Paris, Bruxelles", "America/Montreal": "Montr\xE9al", "America/New_York": "New York" };
-    module.exports = { local, versUTC, versLocal, ouvert, periode, prochains, dire, TZ, J, mins };
+    function suivant(r, startIso, apres) {
+      let start = Date.parse(startIso);
+      if (isNaN(start)) return null;
+      let n = Math.max(1, Number((r || {}).n) || 1), tz = tzOf(r), hors = r && r.unit === "week" && (r.days || []).length && !r.days.includes(local(start, tz).dow);
+      if (start > apres && !hors) return new Date(start).toISOString();
+      if (!r || !r.unit) return null;
+      if (r.unit === "hour") return new Date(start + (Math.floor((apres - start) / (n * 36e5)) + 1) * n * 36e5).toISOString();
+      let a = local(start, tz), h = versLocal(startIso, tz).slice(11, 16), D0 = Date.parse(a.date), pas = r.unit === "year" ? 12 * n : n, m0 = Number(a.date.slice(0, 4)) * 12 + Number(a.date.slice(5, 7)) - 1, j0 = Number(a.date.slice(8)), jours = (r.days || []).length ? r.days : [a.dow];
+      if (["month", "year"].includes(r.unit)) {
+        let b = local(apres, tz).date, m1 = Number(b.slice(0, 4)) * 12 + Number(b.slice(5, 7)) - 1;
+        for (let k = Math.max(0, Math.floor((m1 - m0) / pas)); k < 1200; k++) {
+          let m = m0 + k * pas, y = Math.floor(m / 12), mo = m % 12, der = new Date(Date.UTC(y, mo + 1, 0)).getUTCDate(), t = versUTC(`${y}-${String(mo + 1).padStart(2, "0")}-${String(Math.min(j0, der)).padStart(2, "0")}T${h}`, tz);
+          if (Date.parse(t) > apres) return t;
+        }
+        return null;
+      }
+      for (let d = Math.max(0, Math.round((Date.parse(local(apres, tz).date) - D0) / 864e5)), fin = d + n * 7 + 8; d <= fin + n; d++) {
+        let date = new Date(D0 + d * 864e5).toISOString().slice(0, 10), dow = ((/* @__PURE__ */ new Date(date + "T12:00:00Z")).getUTCDay() + 6) % 7 + 1;
+        if (r.unit === "week" ? Math.floor((d + a.dow - 1) / 7) % n || !jours.includes(dow) : d % n) continue;
+        let t = versUTC(date + "T" + h, tz);
+        if (Date.parse(t) > apres && Date.parse(t) >= start) return t;
+      }
+      return null;
+    }
+    module.exports = { suivant, local, versUTC, versLocal, ouvert, periode, prochains, dire, TZ, J, mins };
   }
 });
 
@@ -668,6 +692,7 @@ var require_mail = __commonJS({
       let c = await conf(), k = await key(c);
       if (!k) return { connected: !1 };
       let out = { connected: !0, sent: 0, failed: 0, checked: 0 };
+      await D.upd("cc_emails", `status=eq.queued&created_at=lt.${new Date(Date.now() - 7 * 864e5).toISOString()}`, { status: "failed", error: "Non envoy\xE9 : rest\xE9 plus de sept jours en attente" });
       for (let m of await D.rpc("cc_email_claim", { p_limit: limit })) {
         let err = "", id = null, dead = !1;
         try {
@@ -696,7 +721,7 @@ var require_mail = __commonJS({
 var require_backup = __commonJS({
   "lib/centre/backup.js"(exports, module) {
     "use strict";
-    var crypto = __require("node:crypto"), D = require_db(), T = [["cc_projects", "id", ["access_hash"]], ["cc_payments", "id"], ["cc_templates", "id"], ["cc_messages", "id"], ["cc_notes", "id"], ["cc_comments", "id"], ["cc_requests", "id"], ["cc_maintenance", "id"], ["cc_recipients", "id"], ["cc_covers", "project_id"], ["cc_images", "id"], ["cc_settings", "key"], ["cc_incidents", "id", [], "&limit=2000&order=opened_at.desc"]], HIDE = ["first", "mail", "sonde"];
+    var crypto = __require("node:crypto"), D = require_db(), T = [["cc_projects", "id", ["access_hash", "access_vault"]], ["cc_payments", "id"], ["cc_templates", "id"], ["cc_messages", "id"], ["cc_notes", "id"], ["cc_comments", "id"], ["cc_requests", "id"], ["cc_maintenance", "id"], ["cc_recipients", "id"], ["cc_accounts", "id", ["vault_id", "hint"]], ["cc_reminders", "id"], ["cc_covers", "project_id"], ["cc_images", "id"], ["cc_settings", "key"], ["cc_incidents", "id", [], "&limit=2000&order=opened_at.desc"]], HIDE = ["first", "mail", "sonde"];
     async function build() {
       let data = {}, counts = {};
       for (let [t, , drop, x] of T) {
@@ -749,10 +774,74 @@ var require_activite = __commonJS({
       return { kind: KINDS.includes(x.kind) ? x.kind : "autre", object, item: detail && !prive ? String(x.item || "").slice(0, 200) : "", before: detail && !prive ? net(x.before) : null, after: detail && !prive ? net(x.after) : null, ok: x.ok !== !1, code: Number.isInteger(x.code) ? Math.max(0, Math.min(599, x.code)) : null, page: String(x.page || "").split(/[?#]/)[0].slice(0, 200), ...x.at && Math.abs(Date.now() - new Date(x.at)) < 864e5 ? { created_at: new Date(Math.min(Date.now(), new Date(x.at))).toISOString() } : { created_at: (/* @__PURE__ */ new Date()).toISOString() } };
     }
     async function noter(base, list) {
-      let rows = (list || []).map((x) => ({ project_id: null, session_id: null, before: null, after: null, ok: !0, code: null, page: "", item: "", object: "", ...base, ...x, item: String(x.item || "").slice(0, 200) }));
+      let rows = (list || []).map((x) => ({ project_id: null, session_id: null, before: null, after: null, ok: !0, code: null, page: "", object: "", ...base, ...x, item: String(x.item || "").slice(0, 200) }));
       return rows.length && await D.ins("cc_actions", rows), rows.length;
     }
     module.exports = { noter, propre, KINDS, net };
+  }
+});
+
+// lib/centre/limites.js
+var require_limites = __commonJS({
+  "lib/centre/limites.js"(exports, module) {
+    "use strict";
+    var FOURNISSEURS = {
+      supabase: { nom: "Supabase", plans: { free: "Free", pro: "Pro", team: "Team", enterprise: "Enterprise" }, suivant: { free: "Pro" }, minutes: 15, cle: "Jeton d\u2019acc\xE8s personnel", forme: "sbp_\u2026", creer: "https://supabase.com/dashboard/account/tokens", usage: "https://supabase.com/dashboard/org/_/usage", aide: "Un seul jeton couvre toutes vos organisations et tous leurs projets." },
+      neon: { nom: "Neon", plans: { free: "Free", launch: "Launch", scale: "Scale" }, suivant: { free: "Launch", launch: "Scale" }, minutes: 15, cle: "Cl\xE9 d\u2019API", forme: "napi_\u2026", creer: "https://console.neon.tech/app/settings/api-keys", usage: "https://console.neon.tech/app/billing", aide: "Une cl\xE9 personnelle couvre toutes vos organisations. Une cl\xE9 d\u2019organisation n\u2019en couvre qu\u2019une." },
+      vercel: { nom: "Vercel", plans: { hobby: "Hobby", pro: "Pro", enterprise: "Enterprise" }, suivant: { hobby: "Pro" }, minutes: 15, cle: "Jeton d\u2019acc\xE8s", forme: "vcp_\u2026", creer: "https://vercel.com/account/settings/tokens", usage: "https://vercel.com/dashboard/usage", aide: "Choisissez l\u2019\xE9quipe concern\xE9e et une dur\xE9e longue au moment de cr\xE9er le jeton." },
+      github: { nom: "GitHub", plans: { free: "Free", pro: "Pro", team: "Team", enterprise: "Enterprise" }, suivant: { free: "Pro" }, minutes: 30, cle: "Jeton d\u2019acc\xE8s", forme: "github_pat_\u2026", creer: "https://github.com/settings/personal-access-tokens/new", usage: "https://github.com/settings/billing/usage", aide: "Jeton \xE0 acc\xE8s limit\xE9, lecture seule : \xAB Metadata \xBB pour les d\xE9p\xF4ts, \xAB Plan \xBB pour les minutes d\u2019automatisation." },
+      resend: { nom: "Resend", plans: { free: "Free", pro: "Pro", scale: "Scale" }, suivant: { free: "Pro", pro: "Scale" }, minutes: 15, cle: "Cl\xE9 d\u2019API", forme: "re_\u2026", creer: "https://resend.com/api-keys", usage: "https://resend.com/settings/usage", aide: "La cl\xE9 d\xE9j\xE0 donn\xE9e pour les alertes e-mail est reprise automatiquement." },
+      blob: { nom: "Vercel Blob", plans: { hobby: "Hobby", pro: "Pro" }, suivant: { hobby: "Pro" }, minutes: 720, cle: "Jeton du stockage", forme: "vercel_blob_rw_\u2026", creer: "https://vercel.com/dashboard/stores", usage: "https://vercel.com/dashboard/stores", aide: "Mesur\xE9 deux fois par jour : chaque lecture de la liste compte dans vos op\xE9rations." },
+      autre: { nom: "Autre service", plans: {}, suivant: {}, minutes: 0, cle: "", forme: "", creer: "", usage: "", aide: "Pour un abonnement sans API : vous saisissez la limite et la consommation, avec leur date." }
+    }, MESURES = {
+      supabase: { base: ["Base de donn\xE9es", "o", { free: 500 * 1e6, pro: 8 * 1e9, team: 8 * 1e9 }], fichiers: ["Fichiers", "o", { free: 1e9, pro: 100 * 1e9, team: 100 * 1e9 }], sortie: ["Trafic sortant", "o", { free: 5 * 1e9, pro: 250 * 1e9, team: 250 * 1e9 }], cache: ["Trafic sortant en cache", "o", { free: 5 * 1e9, pro: 250 * 1e9, team: 250 * 1e9 }], comptes: ["Utilisateurs actifs du mois", "n", { free: 5e4, pro: 1e5, team: 1e5 }], fonctions: ["Appels de fonctions", "n", { free: 5e5, pro: 2e6, team: 2e6 }], projets: ["Projets actifs", "n", { free: 2 }] },
+      neon: { calcul: ["Heures de calcul", "h", { free: 100 }], stockage: ["Stockage", "o", { free: 1073741824 }], sortie: ["Trafic sortant", "o", { free: 5 * 1e9, launch: 500 * 1e9, scale: 500 * 1e9 }], branches: ["Branches", "n", { free: 10, launch: 10, scale: 25 }], total: ["Stockage total du compte", "o", { free: 20 * 1e9 }], projets: ["Projets", "n", { free: 100, launch: 100, scale: 1e3 }] },
+      vercel: { deploiements: ["D\xE9ploiements sur 24 h", "n", { hobby: 100, pro: 6e3 }], build: ["Temps de construction ce mois", "h", { hobby: 100 }], projets: ["Projets", "n", { hobby: 200 }], transfert: ["Transfert rapide", "o", { hobby: 100 * 1e9, pro: 1e3 * 1e9 }, 1], requetes: ["Requ\xEAtes", "n", { hobby: 1e6, pro: 1e7 }, 1], appels: ["Appels de fonctions", "n", { hobby: 1e6 }, 1], cpu: ["Processeur actif", "h", { hobby: 4 }, 1], blob: ["Fichiers Blob", "o", { hobby: 1e9 }] },
+      github: { actions: ["Minutes d\u2019automatisation", "min", { free: 2e3, pro: 3e3, team: 3e3, enterprise: 5e4 }], api: ["Requ\xEAtes \xE0 l\u2019API sur 1 h", "n", {}], taille: ["Taille du d\xE9p\xF4t", "o", {}], prives: ["D\xE9p\xF4ts priv\xE9s", "n", {}] },
+      resend: { jour: ["E-mails du jour", "n", { free: 100 }], mois: ["E-mails du mois", "n", { free: 3e3 }], contacts: ["Contacts", "n", {}], domaines: ["Domaines", "n", {}] },
+      blob: { fichiers: ["Stockage", "o", { hobby: 1e9 }], nombre: ["Fichiers", "n", {}], operations: ["Op\xE9rations avanc\xE9es", "n", { hobby: 2e3 }, 1], transfert: ["Transfert", "o", { hobby: 10 * 1e9 }, 1] },
+      autre: { conso: ["Consommation", "n", {}, 1] }
+    }, pct = (m) => m && m.used != null && m.limit > 0 ? Math.round(m.used / m.limit * 1e3) / 10 : null, SEUILS = { warn: 75, crit: 90 };
+    function rythme(m, t = Date.now()) {
+      if (!m || !m.start || !m.reset || !(m.limit > 0) || m.used == null) return null;
+      let a = Date.parse(m.start), b = Date.parse(m.reset);
+      if (!(b > a) || t >= b) return null;
+      let p = (t - a) / (b - a);
+      if (p < 0.1 || t - a < 864e5) return null;
+      let fin = m.used / p, jours = m.used > 0 ? (m.limit - m.used) / (m.used / ((t - a) / 864e5)) : 1 / 0;
+      return { pct: Math.round(fin / m.limit * 100), depasse: fin > m.limit, jours: Math.max(0, Math.floor(jours)) };
+    }
+    function niveau(m, s = SEUILS, t) {
+      let p = pct(m);
+      if (p == null) return "none";
+      if (p >= s.crit) return "crit";
+      let r = rythme(m, t);
+      return p >= s.warn || r && r.depasse ? "warn" : "ok";
+    }
+    var RANG = { none: 0, ok: 1, warn: 2, crit: 3 }, pire = (l) => l.reduce((a, b) => RANG[b] > RANG[a] ? b : a, "none");
+    function tension(res, s = SEUILS) {
+      let x = null;
+      for (let r of res) for (let m of r.metrics || []) {
+        let p = pct(m);
+        p != null && (!x || RANG[niveau(m, s)] > RANG[x.niveau] || niveau(m, s) === x.niveau && p > x.pct) && (x = { pct: p, niveau: niveau(m, s), m, r });
+      }
+      return x;
+    }
+    function octets(n) {
+      if (n == null) return "\u2014";
+      let u = ["o", "Ko", "Mo", "Go", "To"], i = 0;
+      for (n = Number(n); n >= 1e3 && i < 4; )
+        n /= 1e3, i++;
+      return n.toLocaleString("fr-FR", { maximumFractionDigits: n < 10 && i ? 2 : n < 100 && i ? 1 : 0 }) + " " + u[i];
+    }
+    var valeur = (v, u) => v == null ? "\u2014" : u === "o" ? octets(v) : u === "h" ? Number(v).toLocaleString("fr-FR", { maximumFractionDigits: v < 10 ? 2 : 1 }) + " h" : Number(v).toLocaleString("fr-FR", { maximumFractionDigits: 1 }) + (u === "min" ? " min" : "");
+    function conseil(acc, m, s = SEUILS) {
+      let F = FOURNISSEURS[acc.provider], n = niveau(m, s), p = pct(m), r = rythme(m), sup = F.suivant[acc.plan];
+      if (!["warn", "crit"].includes(n)) return "";
+      let quand = m.reset ? " avant le " + new Date(m.reset).toLocaleDateString("fr-FR", { day: "numeric", month: "long" }).replace(/^1 /, "1er ") : "", agir = sup ? `Passez \xE0 la formule ${sup}` : "Augmentez la limite", alleger = { base: "supprimez les donn\xE9es inutiles", fichiers: "supprimez les fichiers inutiles", stockage: "supprimez les donn\xE9es inutiles", nombre: "supprimez les fichiers inutiles" }[m.k];
+      return p >= 100 ? `Limite atteinte. ${agir}${alleger ? " ou " + alleger : quand ? " ou attendez le renouvellement" : ""}.` : r && r.depasse && p < s.crit ? `\xC0 ce rythme, la limite est atteinte dans ${r.jours} jour${r.jours > 1 ? "s" : ""}. ${agir}${quand}.` : `${agir}${alleger ? " ou " + alleger : ""}${quand}.`;
+    }
+    module.exports = { FOURNISSEURS, MESURES, SEUILS, pct, rythme, niveau, pire, RANG, tension, octets, valeur, conseil };
   }
 });
 
@@ -885,7 +974,589 @@ var require_store = __commonJS({
       let err = new Error("Trop de modifications simultan\xE9es, r\xE9essayez.");
       throw err.code = "busy", err;
     }
-    module.exports = { store, getJSON, putJSON, updateJSON, Conflict };
+    function apres(p) {
+      let c = globalThis[Symbol.for("@vercel/request-context")], x = c && c.get && c.get();
+      return x && x.waitUntil ? (x.waitUntil(p), Promise.resolve()) : p;
+    }
+    module.exports = { apres, store, getJSON, putJSON, updateJSON, Conflict };
+  }
+});
+
+// lib/centre/quotas.js
+var require_quotas = __commonJS({
+  "lib/centre/quotas.js"(exports, module) {
+    "use strict";
+    var D = require_db(), X = require_alerts(), L = require_limites(), { fail } = D, now = () => (/* @__PURE__ */ new Date()).toISOString(), JOUR = 864e5, API = { supabase: "https://api.supabase.com", neon: "https://console.neon.tech/api/v2", vercel: "https://api.vercel.com", github: "https://api.github.com", resend: "https://api.resend.com", blob: "https://blob.vercel-storage.com" }, base = (p) => D.env("CC_API_" + p.toUpperCase()) || API[p], non = (m, code) => Object.assign(new Error(m), { lisible: !0, code });
+    async function lire(p, tok, path, { body, texte } = {}) {
+      let r;
+      try {
+        r = await fetch(base(p) + path, { method: body ? "POST" : "GET", headers: { Authorization: "Bearer " + tok, Accept: "application/json", "User-Agent": "221-digital-centre", ...body ? { "Content-Type": "application/json" } : {} }, body: body ? JSON.stringify(body) : void 0, redirect: "error", signal: AbortSignal.timeout(12e3) });
+      } catch (e) {
+        throw non(e.name === "TimeoutError" ? "Le service met trop de temps \xE0 r\xE9pondre" : "Service injoignable", 0);
+      }
+      if (!r.ok) throw non(r.status === 401 ? "Cl\xE9 refus\xE9e ou expir\xE9e" : r.status === 403 ? "Cette cl\xE9 n\u2019a pas le droit de lire cette information" : r.status === 404 ? "Information introuvable" : r.status === 429 ? "Trop de demandes : nouvel essai au prochain passage" : "Le service a r\xE9pondu " + r.status, r.status);
+      if (texte) return r.text();
+      try {
+        return await r.json();
+      } catch {
+        throw non("R\xE9ponse illisible", r.status);
+      }
+    }
+    var essai = (p) => p.then((v) => ({ v }), (e) => {
+      if (e.code === 401) throw e;
+      return { e: e.lisible ? e.message : "Lecture impossible" };
+    }), debutMois = () => {
+      let d = /* @__PURE__ */ new Date();
+      return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)).toISOString();
+    }, finMois = () => {
+      let d = /* @__PURE__ */ new Date();
+      return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)).toISOString();
+    }, mes = (prov, plan, k, used, o = {}) => {
+      let [l, u, lim] = L.MESURES[prov][k];
+      return { k, l, u, used: used == null || !Number.isFinite(Number(used)) ? null : Number(used), limit: o.limit !== void 0 ? o.limit : lim[plan] || null, ...o.start ? { start: o.start } : {}, ...o.reset ? { reset: o.reset } : {}, ...o.note ? { note: o.note } : {}, ...o.src ? { src: o.src } : {} };
+    };
+    async function parLots(l, n, f) {
+      let out = [];
+      for (let i = 0; i < l.length; i += n) out.push(...await Promise.all(l.slice(i, i + n).map(f)));
+      return out;
+    }
+    var HORS = "Votre formule ne donne pas ce chiffre par l\u2019API", LIRE = {
+      async supabase(tok) {
+        let orgs = await lire("supabase", tok, "/v1/organizations"), tous = await lire("supabase", tok, "/v1/projects"), res = [], plan0 = null;
+        for (let o of orgs.slice(0, 20)) {
+          let slug = o.slug || o.id, E = D.e(slug), [info, abo] = await Promise.all([essai(lire("supabase", tok, "/v1/organizations/" + E)), essai(lire("supabase", tok, `/v2/organizations/${E}/billing/subscription`))]), at = abo.v && abo.v.data && abo.v.data.attributes, plan = String(at && at.plan && at.plan.id || info.v && info.v.plan || "").toLowerCase().replace(/^tier_/, ""), cyc = at && at.billing_cycle;
+          plan0 = plan0 || plan;
+          let start = cyc && cyc.start ? new Date(cyc.start).toISOString() : new Date(Date.now() - 30 * JOUR).toISOString(), reset = cyc && cyc.end ? new Date(cyc.end).toISOString() : void 0, gl = reset ? void 0 : "Sur les 30 derniers jours : la date du cycle n\u2019est pas lisible avec ce jeton", q = `start_at=${D.e(start)}&end_at=${D.e(now())}`, compteur = async (m) => {
+            let r = await essai(lire("supabase", tok, `/v2/organizations/${E}/usage/meters/${m}?${q}`)), s = r.v && r.v.data && r.v.data.attributes && r.v.data.attributes.summary;
+            return s && s.quantity != null ? { s } : { e: r.e || "Mesure absente de la r\xE9ponse" };
+          }, [eg, mau, fn] = await Promise.all(["egress", "monthly_active_users", "function_invocations"].map(compteur)), P = tous.filter((p) => [p.organization_slug, p.organization_id].includes(slug) || p.organization_id === o.id), per = reset ? { start, reset } : { note: gl }, fichiers = 0, lus = 0, pr = await parLots(P.slice(0, 40), 4, async (p) => {
+            let ref = p.ref || p.id, st = String(p.status || ""), actif = /^ACTIVE/.test(st), pause = /INACTIVE|PAUS/.test(st), m = [], x = {};
+            if (actif) {
+              x = await essai(lire("supabase", tok, `/v1/projects/${D.e(ref)}/database/query/read-only`, { body: { query: "select pg_database_size(current_database())::bigint as base, (select coalesce(sum((metadata->>'size')::bigint), 0) from storage.objects)::bigint as fichiers" } }));
+              let l = x.v && (Array.isArray(x.v) ? x.v[0] : (x.v.result || [])[0]);
+              l && l.fichiers != null && (fichiers += Number(l.fichiers), lus++), m = [mes("supabase", plan, "base", l && l.base, l ? {} : { note: x.e || "Mesure absente" }), mes("supabase", plan, "fichiers", l && l.fichiers, { limit: null, ...l ? { note: "Compte dans le total de l\u2019organisation" } : { note: x.e || "Mesure absente" } })];
+            }
+            return { ext_id: ref, name: p.name || ref, kind: "projet", status: actif ? "actif" : pause ? "inactif" : "indisponible", detail: actif ? p.region || "" : pause ? "En pause" : st.replace(/_/g, " ").toLowerCase(), url: "https://supabase.com/dashboard/project/" + ref, metrics: m };
+          }), act = P.filter((p) => /^ACTIVE/.test(String(p.status))).length, v = (x, n) => {
+            let y = ((x.s || {}).variants || []).find((z) => z.variant === n);
+            return y ? y.quantity : null;
+          }, unc = eg.s ? v(eg, "uncached") : null, cac = eg.s ? v(eg, "cached") : null;
+          res.push({ ext_id: "org:" + slug, name: o.name || slug, kind: "compte", status: "actif", detail: plan ? "Formule " + (L.FOURNISSEURS.supabase.plans[plan] || plan) : "", url: `https://supabase.com/dashboard/org/${slug}/usage`, plan, metrics: [mes("supabase", plan, "sortie", eg.s ? unc ?? eg.s.quantity : null, eg.s ? per : { note: eg.e }), ...cac != null ? [mes("supabase", plan, "cache", cac, per)] : [], mes("supabase", plan, "fichiers", lus === act && act ? fichiers : null, lus === act && act ? {} : { note: "Un projet au moins n\u2019a pas pu \xEAtre mesur\xE9" }), mes("supabase", plan, "comptes", mau.s && mau.s.quantity, mau.s ? per : { note: mau.e }), mes("supabase", plan, "fonctions", fn.s && fn.s.quantity, fn.s ? per : { note: fn.e }), mes("supabase", plan, "projets", act)] }, ...pr);
+        }
+        return { plan: plan0, qui: orgs.map((o) => o.name).join(", "), res };
+      },
+      async neon(tok) {
+        let orgs = [], o = await essai(lire("neon", tok, "/users/me/organizations"));
+        o.v && Array.isArray(o.v.organizations) && (orgs = o.v.organizations);
+        let listes = orgs.length ? orgs : [null], res = [], plan0 = null;
+        for (let g of listes.slice(0, 20)) {
+          let P = [], cur = "";
+          for (let i = 0; i < 4; i++) {
+            let r = await lire("neon", tok, `/projects?limit=100${g ? "&org_id=" + D.e(g.id) : ""}${cur ? "&cursor=" + D.e(cur) : ""}`), l = r.projects || [];
+            if (P.push(...l), cur = r.pagination && r.pagination.cursor, !cur || l.length < 100) break;
+          }
+          let total = 0, plan = String(g && g.plan || "").toLowerCase().replace(/_v\d+$/, ""), entier = !0, pr = await parLots(P.slice(0, 60), 4, async (p) => {
+            let [d, b] = await Promise.all([essai(lire("neon", tok, "/projects/" + D.e(p.id))), essai(lire("neon", tok, `/projects/${D.e(p.id)}/branches`))]), x = d.v && d.v.project || p, own = x.owner || {};
+            plan = plan || String(own.subscription_type || "").toLowerCase().replace(/_v\d+$/, "");
+            let per = x.consumption_period_start && x.consumption_period_end ? { start: x.consumption_period_start, reset: x.consumption_period_end } : {}, br = b.v && b.v.branches, taille = br ? br.reduce((a, y) => a + Number(y.logical_size || 0), 0) : null, sto = Number(x.synthetic_storage_size) > 0 ? Number(x.synthetic_storage_size) : taille;
+            sto == null ? entier = !1 : total += sto;
+            let err = d.e && { note: d.e };
+            return { ext_id: p.id, name: x.name || p.id, kind: "projet", status: "actif", detail: String(x.region_id || "").replace(/^aws-/, ""), url: "https://console.neon.tech/app/projects/" + p.id, metrics: [mes("neon", plan, "calcul", x.compute_time_seconds == null ? null : x.compute_time_seconds / 3600, err || per), mes("neon", plan, "stockage", sto, { ...plan === "free" && x.branch_logical_size_limit_bytes ? { limit: x.branch_logical_size_limit_bytes } : {}, ...sto == null ? { note: b.e || "Mesure absente" } : {} }), mes("neon", plan, "sortie", x.data_transfer_bytes, err || per), mes("neon", plan, "branches", br ? br.length : null, { ...own.branches_limit > 0 ? { limit: own.branches_limit } : {}, ...b.e ? { note: b.e } : {} })] };
+          });
+          plan0 = plan0 || plan, res.push({ ext_id: "org:" + (g && g.id || "compte"), name: g && g.name || "Compte Neon", kind: "compte", status: "actif", detail: plan ? "Formule " + (L.FOURNISSEURS.neon.plans[plan] || plan) : "", url: "https://console.neon.tech/app/billing", plan, metrics: [mes("neon", plan, "total", entier && P.length <= 60 ? total : null, entier ? {} : { note: "Un projet au moins n\u2019a pas pu \xEAtre mesur\xE9" }), mes("neon", plan, "projets", P.length)] }, ...pr);
+        }
+        return { plan: plan0, qui: listes.map((g) => g && g.name).filter(Boolean).join(", "), res };
+      },
+      async vercel(tok, acc) {
+        let [u, t] = await Promise.all([lire("vercel", tok, "/v2/user").then((x) => x.user || {}), essai(lire("vercel", tok, "/v2/teams?limit=50"))]), eq = (t.v && t.v.teams || []).slice(0, 20), listes = eq.length ? eq : [null], res = [], plan0 = null, M0 = debutMois(), M1 = finMois(), rel = (acc.info || {}).releves || {};
+        for (let g of listes) {
+          let plan = String(((g || u).billing || {}).plan || "").toLowerCase(), Q = g ? "teamId=" + D.e(g.id) : "", cle = g ? g.id : u.id || "compte";
+          plan0 = plan0 || plan;
+          let P = [], until = "";
+          for (let i = 0; i < 3; i++) {
+            let r = await lire("vercel", tok, `/v9/projects?limit=100&${Q}${until ? "&until=" + until : ""}`);
+            if (P.push(...r.projects || []), until = r.pagination && r.pagination.next, !until) break;
+          }
+          let dep = [], complet = !1, err = null;
+          until = "";
+          try {
+            for (let i = 0; i < 6; i++) {
+              let r = await lire("vercel", tok, `/v6/deployments?limit=100&since=${Date.parse(M0) - JOUR}&${Q}${until ? "&until=" + until : ""}`);
+              if (dep.push(...r.deployments || []), until = r.pagination && r.pagination.next, !until) {
+                complet = !0;
+                break;
+              }
+            }
+          } catch (e) {
+            if (e.code === 401) throw e;
+            err = e.lisible ? e.message : "Lecture impossible";
+          }
+          let h24 = dep.filter((d) => (d.created || d.createdAt) > Date.now() - JOUR).length, build = dep.filter((d) => (d.created || d.createdAt) >= Date.parse(M0) && d.buildingAt && d.ready > d.buildingAt).reduce((a, d) => a + d.ready - d.buildingAt, 0) / 36e5, use = {}, why = HORS;
+          if (plan !== "hobby")
+            try {
+              let x = await lire("vercel", tok, `/v1/billing/charges?from=${D.e(M0)}&to=${D.e(now())}&${Q}`, { texte: !0 });
+              for (let l of x.split(`
+`)) {
+                if (!l.trim()) continue;
+                let j;
+                try {
+                  j = JSON.parse(l);
+                } catch {
+                  continue;
+                }
+                let s = String(j.ServiceName || j.serviceName || ""), n = Number(j.ConsumedQuantity ?? j.consumedQuantity) || 0, un = String(j.ConsumedUnit ?? j.consumedUnit ?? ""), fo = /^GB/i.test(un) ? 1e9 : /^MB/i.test(un) ? 1e6 : 1, k = /fast data transfer/i.test(s) ? "transfert" : /(edge|cdn) requests/i.test(s) ? "requetes" : /function invocations/i.test(s) ? "appels" : /active cpu/i.test(s) ? "cpu" : null;
+                k && (use[k] = (use[k] || 0) + n * (k === "transfert" ? fo : 1));
+              }
+              why = "Aucune ligne re\xE7ue pour ce mois";
+            } catch (e) {
+              why = e.code === 404 ? HORS : e.lisible ? e.message : HORS;
+            }
+          let conso = ["transfert", "requetes", "appels", "cpu"].map((k) => {
+            let r = rel[cle + ":" + k], ok = r && r.at >= M0;
+            return use[k] != null ? mes("vercel", plan, k, use[k], { start: M0, reset: M1 }) : mes("vercel", plan, k, ok ? r.v : null, { reset: M1, ...ok ? { src: "manuel", note: "Relev\xE9 saisi le " + X.when(r.at) } : { note: why } });
+          }), st = await essai(lire("vercel", tok, "/v1/storage/stores?" + Q)), bl = (st.v && st.v.stores || []).filter((s) => s.type === "blob" && s.size != null);
+          res.push({ ext_id: "eq:" + cle, name: g && (g.name || g.slug) || u.name || u.username || "Compte Vercel", kind: "compte", status: g && g.blocked || u.softBlock ? "indisponible" : "actif", detail: plan ? "Formule " + (L.FOURNISSEURS.vercel.plans[plan] || plan) : "", url: g ? `https://vercel.com/${g.slug}/~/usage` : "https://vercel.com/dashboard/usage", plan, metrics: [mes("vercel", plan, "deploiements", err ? null : h24, err ? { note: err } : {}), mes("vercel", plan, "build", err || !complet ? null : build, err || !complet ? { note: err || "Trop de d\xE9ploiements pour un total exact" } : { start: M0, reset: M1 }), ...conso, ...bl.length ? [mes("vercel", plan, "blob", bl.reduce((a, s) => a + Number(s.size), 0))] : [], mes("vercel", plan, "projets", P.length)] });
+          for (let p of P.slice(0, 100)) {
+            let d = (p.targets || {}).production || (p.latestDeployments || [])[0] || {}, s = d.readyState;
+            res.push({ ext_id: p.id, name: p.name, kind: "projet", status: p.paused ? "inactif" : "actif", detail: p.paused ? "En pause" : s === "ERROR" ? "Dernier d\xE9ploiement en \xE9chec" : s === "READY" ? "En ligne" : "Aucun d\xE9ploiement en ligne", url: g ? `https://vercel.com/${g.slug}/${p.name}` : "", metrics: [mes("vercel", plan, "deploiements", err ? null : dep.filter((x) => x.projectId === p.id && (x.created || x.createdAt) > Date.now() - JOUR).length, { limit: null })] });
+          }
+        }
+        return { plan: plan0, qui: u.username || u.email || "", res };
+      },
+      async github(tok) {
+        let u = await lire("github", tok, "/user"), plan = String(u.plan && u.plan.name || "").toLowerCase(), d = /* @__PURE__ */ new Date(), [rl, depots, fac] = await Promise.all([essai(lire("github", tok, "/rate_limit")), essai(lire("github", tok, "/user/repos?per_page=100&sort=pushed&affiliation=owner,organization_member")), essai(lire("github", tok, `/users/${D.e(u.login)}/settings/billing/usage/summary?year=${d.getUTCFullYear()}&month=${d.getUTCMonth() + 1}`))]), c = rl.v && rl.v.resources && rl.v.resources.core, it = fac.v && (fac.v.usageItems || []).filter((x) => /^actions$/i.test(x.product) && /minute/i.test(x.unitType)), min = it ? it.reduce((a, x) => a + (Number(x.grossQuantity ?? x.quantity) || 0), 0) : null, R = depots.v || [], per = { start: debutMois(), reset: finMois() };
+        return { plan, qui: u.login, res: [
+          { ext_id: "user:" + u.login, name: u.login, kind: "compte", status: u.suspended_at ? "indisponible" : "actif", detail: plan ? "Formule " + (L.FOURNISSEURS.github.plans[plan] || plan) : "Formule non lisible avec ce jeton", url: "https://github.com/settings/billing/usage", plan, metrics: [mes("github", plan || "free", "actions", min, min == null ? { note: "Ajoutez l\u2019autorisation \xAB Plan : lecture \xBB au jeton" } : per), mes("github", plan, "api", c && c.used, c ? { limit: c.limit, reset: new Date(c.reset * 1e3).toISOString() } : { note: rl.e }), mes("github", plan, "prives", R.filter((r) => r.private).length)] },
+          ...R.map((r) => ({ ext_id: String(r.id), name: r.full_name, kind: "projet", status: r.disabled ? "indisponible" : r.archived ? "inactif" : "actif", detail: r.disabled ? "D\xE9sactiv\xE9 par GitHub" : (r.private ? "Priv\xE9" : "Public") + (r.archived ? ", archiv\xE9" : ""), url: r.html_url, metrics: [mes("github", plan, "taille", Number(r.size) * 1024)] }))
+        ] };
+      },
+      async resend(tok) {
+        let r = await lire("resend", tok, "/usage"), e = r.emails || {}, j = e.daily || {}, m = e.monthly || {}, plan = j.limit != null && Number(m.limit) <= 3e3 ? "free" : Number(m.limit) >= 1e5 ? "scale" : "pro", x = (k, o, y) => mes("resend", plan, k, o && o.used, { limit: o && o.limit != null ? Number(o.limit) : null, ...y || {} });
+        return { plan, qui: "", res: [{ ext_id: "compte", name: "Envois", kind: "compte", status: "actif", detail: "Formule " + L.FOURNISSEURS.resend.plans[plan], url: "https://resend.com/settings/usage", plan, metrics: [x("jour", j, j.resets_at ? { reset: new Date(j.resets_at).toISOString() } : {}), x("mois", m, m.resets_at ? { reset: new Date(m.resets_at).toISOString() } : {}), x("contacts", r.contacts), x("domaines", r.domains)] }] };
+      },
+      async blob(tok, acc) {
+        let l;
+        if (acc.builtin) l = await require_store().store().list("");
+        else {
+          l = [];
+          let cur = "";
+          for (let i = 0; i < 10; i++) {
+            let r = await lire("blob", tok, `/?limit=1000${cur ? "&cursor=" + D.e(cur) : ""}`);
+            if (l.push(...r.blobs || []), !r.hasMore) break;
+            cur = r.cursor;
+          }
+        }
+        let plan = acc.plan || "hobby", rel = (acc.info || {}).releves || {}, man = (k) => {
+          let r = rel["compte:" + k], ok = r && r.at >= debutMois();
+          return mes("blob", plan, k, ok ? r.v : null, ok ? { src: "manuel", note: "Relev\xE9 saisi le " + X.when(r.at) } : { note: "Visible seulement dans le tableau de bord Vercel" });
+        };
+        return { plan: null, qui: "", res: [{ ext_id: "compte", name: acc.label, kind: "compte", status: "actif", detail: "", url: "https://vercel.com/dashboard/stores", metrics: [mes("blob", plan, "fichiers", l.reduce((a, b) => a + Number(b.size || 0), 0)), man("operations"), man("transfert"), mes("blob", plan, "nombre", l.length)] }] };
+      },
+      async autre(_, acc) {
+        let i = acc.info || {}, r = (i.releves || {})["compte:conso"];
+        return { plan: null, qui: "", res: [{ ext_id: "compte", name: acc.label, kind: "compte", status: "actif", detail: "Suivi manuel", url: "", metrics: [{ ...mes("autre", "", "conso", r ? r.v : null, { limit: Number((acc.limits || {}).conso) || null, src: "manuel", note: r ? "Relev\xE9 saisi le " + X.when(r.at) : "Aucun relev\xE9 saisi" }), u: "n" }] }] };
+      }
+    };
+    async function propre(acc) {
+      let u = await D.rpc("cc_own_usage"), plan = acc.plan || "free";
+      return { plan: null, qui: "", res: [{ ext_id: "compte", name: acc.label, kind: "compte", status: "actif", detail: "Mesur\xE9e directement dans la base", url: "", metrics: [mes("supabase", plan, "base", u.base), mes("supabase", plan, "fichiers", u.fichiers, u.fichiers == null ? { note: "Mesure absente" } : {})] }] };
+    }
+    var seuils = async () => {
+      let r = await D.one("cc_settings", { key: "quotas" });
+      return { ...L.SEUILS, ...r && r.value || {} };
+    };
+    async function cleDe(a) {
+      if (a.builtin === "resend") {
+        let M = require_mail();
+        return M.key(await M.conf());
+      }
+      return a.vault_id ? D.rpc("cc_vault_get", { p_id: a.vault_id }) : null;
+    }
+    var lien = (a, r, shops) => {
+      let h = (u) => {
+        try {
+          return new URL(u).hostname;
+        } catch {
+          return "";
+        }
+      }, s = shops.find((s2) => a.provider === "supabase" ? h(s2.db_url).split(".")[0] === r.ext_id : a.provider === "vercel" ? s2.vercel_project && [r.ext_id, r.name].includes(s2.vercel_project) : a.provider === "github" ? s2.github_repo && `${s2.github_owner}/${s2.github_repo}`.toLowerCase() === String(r.name).toLowerCase() : !1);
+      return s ? s.id : null;
+    };
+    async function relever(id2, force) {
+      let prendre = (f) => D.upd("cc_accounts", `id=eq.${id2}&active=is.true&tried_at=${f}`, { tried_at: now() }), a = (await prendre("is.null"))[0] || (await prendre("lt." + new Date(Date.now() - (force ? 8e3 : 6e4)).toISOString()))[0];
+      if (!a) return null;
+      let r;
+      try {
+        if (a.builtin === "base") r = await propre(a);
+        else {
+          let k = await cleDe(a);
+          if (!k && !a.builtin && a.provider !== "autre") throw non("Aucune cl\xE9 enregistr\xE9e");
+          if (a.builtin === "resend" && !k) throw non("Service d\u2019envoi non connect\xE9");
+          r = await LIRE[a.provider](k, a);
+        }
+      } catch (e) {
+        let m = e.lisible ? e.message : "Lecture impossible";
+        return e.lisible || await D.ins("cc_errors", { source: "quotas " + a.provider, message: String(e.message).replace(/[\w-]{24,}/g, "\u2026").slice(0, 200) }).catch(() => {
+        }), await D.upd("cc_accounts", { id: a.id }, { status: "indisponible", error: m }), a.status === "actif" && [401, 403].includes(e.code) && await alerter(a, null, null, "crit", `${L.FOURNISSEURS[a.provider].nom} : la cl\xE9 du compte \xAB ${a.label} \xBB ne fonctionne plus`, `${m}. Les quotas de ce compte ne sont plus surveill\xE9s tant que la cl\xE9 n\u2019est pas remplac\xE9e.`, `cle:${a.id}:${now().slice(0, 10)}`), { id: a.id, ok: !1, error: m };
+      }
+      let [vieux, shops, S] = await Promise.all([D.q("cc_resources", "account_id=eq." + a.id), D.q("cc_shops", "select=id,db_url,vercel_project,github_owner,github_repo&limit=2000"), seuils()]), par = new Map(vieux.map((x) => [x.ext_id, x])), t = now(), lignes = [], plan = a.plan_auto && r.plan ? r.plan : a.plan, alertes = [];
+      for (let x of r.res) {
+        let o = par.get(x.ext_id), lim = a.limits || {}, metrics = x.metrics.map((m) => lim[m.k] > 0 && (x.kind === "compte" || !x.metrics.every((y) => y.limit == null)) && (m.limit != null || x.kind === "compte") ? { ...m, limit: Number(lim[m.k]), choisi: !0 } : m), levels = {};
+        for (let m of metrics) {
+          let n = L.niveau(m, S);
+          if (["warn", "crit"].includes(n)) {
+            levels[m.k] = n;
+            let av = ((o || {}).levels || {})[m.k];
+            L.RANG[n] > L.RANG[av || "ok"] && alertes.push([x, m, n]);
+          }
+        }
+        lignes.push({ account_id: a.id, ext_id: String(x.ext_id).slice(0, 200), name: String(x.name || "").slice(0, 200), kind: x.kind, status: x.status, detail: String(x.detail || "").slice(0, 200), url: x.url || "", metrics, levels, project_id: o && (o.link_manual || o.project_id) ? o.project_id : lien(a, x, shops), link_manual: !!(o && o.link_manual), seen_at: t });
+      }
+      let ecrits = lignes.length ? await D.up("cc_resources", lignes, "account_id,ext_id") : [], ids = new Map(ecrits.map((x) => [x.ext_id, x]));
+      par.size && await D.call("/rest/v1/cc_resources?account_id=eq." + a.id + "&seen_at=lt." + D.e(t), { method: "DELETE" });
+      let pts = ecrits.flatMap((x) => x.metrics.filter((m) => m.used != null).map((m) => ({ resource_id: x.id, k: m.k, jour: t.slice(0, 10), used: m.used, lim: m.limit })));
+      pts.length && await D.up("cc_quota_points", pts, "resource_id,k,jour"), await D.upd("cc_accounts", { id: a.id }, { status: "actif", error: "", plan, info: { ...a.info || {}, qui: r.qui || "" }, synced_at: t });
+      for (let [x, m, n] of alertes) {
+        let e = ids.get(x.ext_id), p = L.pct(m), F = L.FOURNISSEURS[a.provider];
+        await alerter(a, e, m, n, `${F.nom} : ${x.name}, ${m.l.toLowerCase()} \xE0 ${String(p).replace(".", ",")} %`, `Compte : ${a.label}
+${m.l} : ${L.valeur(m.used, m.u)} utilis\xE9s sur ${L.valeur(m.limit, m.u)} (reste ${L.valeur(Math.max(0, m.limit - m.used), m.u)})
+${m.reset ? "Renouvellement le " + X.when(m.reset) + `
+` : ""}
+${L.conseil({ ...a, plan }, m, S)}`, `quota:${e.id}:${m.k}:${n}:${(m.reset || t).slice(0, 10)}`);
+      }
+      return { id: a.id, ok: !0, ressources: lignes.length };
+    }
+    async function alerter(a, r, m, n, titre, corps, dedupe) {
+      let pj = r && r.project_id ? await D.one("cc_projects", { id: r.project_id }, "select=id,name") : null, crit = n === "crit", [f] = await D.ins("cc_notifications", { kind: "quota", severity: crit ? "critical" : "warning", title: titre, body: corps.replace(/\n+/g, " \xB7 ").slice(0, 500), project_id: pj ? pj.id : null, dedupe }, "dedupe");
+      f && await X.mail({ kind: "quota", severity: crit ? "critical" : "warning", subject: (crit ? "[Critique] " : "") + titre, body: (pj ? `Projet concern\xE9 : ${pj.name}
+` : "") + corps, dedupe });
+    }
+    async function passer(fin) {
+      await integres();
+      let l = (await D.q("cc_accounts", "active=is.true&order=tried_at.asc.nullsfirst")).filter((a) => {
+        let m = L.FOURNISSEURS[a.provider].minutes;
+        return a.provider === "autre" ? !a.synced_at : !a.tried_at || Date.now() - new Date(a.tried_at) > (m - 1) * 6e4;
+      }), n = 0;
+      for (let i = 0; i < l.length && Date.now() < fin; i += 3) for (let r of await Promise.all(l.slice(i, i + 3).map((a) => relever(a.id).catch(async (e) => (await D.ins("cc_errors", { source: "quotas " + a.provider, message: String(e.message).slice(0, 200) }).catch(() => {
+      }), null))))) r && r.ok && n++;
+      return (/* @__PURE__ */ new Date()).getUTCMinutes() < 5 && await D.call("/rest/v1/cc_quota_points?jour=lt." + new Date(Date.now() - 400 * JOUR).toISOString().slice(0, 10), { method: "DELETE" }), n;
+    }
+    async function integres() {
+      let M = require_mail(), c = await M.conf(), o = await D.one("cc_accounts", { builtin: "resend" }, "select=id");
+      c.vault && !o && await D.ins("cc_accounts", { provider: "resend", label: "Alertes e-mail de 221 Digital", builtin: "resend" }, "builtin"), !c.vault && o && await D.del("cc_accounts", { id: o.id });
+    }
+    var UUID = /^[0-9a-f]{8}-[0-9a-f-]{27}$/, id = (v) => {
+      if (!UUID.test(String(v || ""))) throw fail(400, "R\xE9f\xE9rence invalide.");
+      return String(v);
+    }, str = (v, n, l, min = 0) => {
+      let s = String(v ?? "").trim();
+      if (s.length < min) throw fail(400, l + " : champ obligatoire.");
+      if (s.length > n) throw fail(400, `${l} : ${n} caract\xE8res maximum.`);
+      return s;
+    }, dateDe = (v) => {
+      if (!v) return null;
+      if (!/^\d{4}-\d\d-\d\d$/.test(v) || isNaN(Date.parse(v))) throw fail(400, "Date invalide.");
+      return v;
+    }, vue = (a) => {
+      let { vault_id, ...x } = a;
+      return { ...x, cle: !!vault_id || a.builtin === "resend" };
+    }, compte = async (v) => {
+      let a = await D.one("cc_accounts", { id: id(v) });
+      if (!a) throw fail(404, "Compte introuvable.");
+      return a;
+    }, FORME = { supabase: /^sbp_\w{20,}$/, neon: /^[\w-]{30,200}$/, vercel: /^[\w-]{20,200}$/, github: /^(gh[a-z]_|github_pat_)\w{20,}$/, resend: /^re_\w{10,200}$/, blob: /^vercel_blob_rw_\w{20,}$/ }, routes = (A) => ({
+      "GET quotas": async () => {
+        await integres();
+        let [c, r, s] = await Promise.all([D.q("cc_accounts", "order=created_at"), D.q("cc_resources", "order=kind,name&limit=3000"), seuils()]);
+        return { comptes: c.map(vue), ressources: r, seuils: s };
+      },
+      "GET quotas/histoire": async (c) => ({ points: await D.q("cc_quota_points", `resource_id=eq.${id(c.query.get("id"))}&jour=gte.${new Date(Date.now() - 90 * JOUR).toISOString().slice(0, 10)}&order=jour&limit=2000&select=k,jour,used,lim`) }),
+      "POST quotas/compte": async (c) => {
+        let b = c.body, cur = b.id ? await compte(b.id) : null;
+        A.fresh(c.session);
+        let p = cur ? cur.provider : String(b.provider || "");
+        if (!L.FOURNISSEURS[p]) throw fail(400, "Service inconnu.");
+        let F = L.FOURNISSEURS[p], r = { updated_at: now() }, k = String(b.cle || "").trim();
+        if ((!cur || b.label !== void 0) && (r.label = str(b.label, 80, "Nom du compte", 1)), b.active !== void 0 && (r.active = !!b.active), b.note !== void 0 && (r.note = str(b.note, 500, "Note")), b.renew_on !== void 0 && (r.renew_on = dateDe(b.renew_on)), b.amount !== void 0) {
+          let n = b.amount === "" || b.amount == null ? null : Number(b.amount);
+          if (n !== null && !(n >= 0 && n < 1e9)) throw fail(400, "Montant invalide.");
+          r.amount = n;
+        }
+        if (b.currency) {
+          if (!/^(USD|EUR|XOF)$/.test(b.currency)) throw fail(400, "Devise inconnue.");
+          r.currency = b.currency;
+        }
+        if (b.plan !== void 0) {
+          let v = String(b.plan || "");
+          if (v && !F.plans[v]) throw fail(400, "Formule inconnue.");
+          v ? (r.plan = v, r.plan_auto = !1) : cur && cur.builtin && cur.builtin !== "resend" || (r.plan_auto = !0);
+        }
+        if (b.limits !== void 0) {
+          let o = {};
+          for (let [x, v] of Object.entries(b.limits || {})) if (Object.hasOwn(L.MESURES[p], x) && v !== "" && v != null) {
+            let n = Number(v);
+            if (!(n > 0 && n < 1e18)) throw fail(400, "Limite invalide.");
+            o[x] = n;
+          }
+          r.limits = o;
+        }
+        if (!cur && b.boutique) {
+          let kind = { github: "github", vercel: "vercel" }[p];
+          if (!kind) throw fail(400, "Aucune cl\xE9 r\xE9utilisable pour ce service.");
+          if (k = await D.rpc("cc_secret_get", { p_project: id(b.boutique), p_kind: kind }), !k) throw fail(400, "Ce projet n\u2019a pas de cl\xE9 enregistr\xE9e.");
+        }
+        if (cur && cur.builtin && k) throw fail(400, "Ce compte est mesur\xE9 sans cl\xE9.");
+        if (k) {
+          if (/\s/.test(k) || FORME[p] && !FORME[p].test(k)) throw fail(400, `Cette cl\xE9 ne ressemble pas \xE0 une cl\xE9 ${F.nom}. Forme attendue : ${F.forme}`);
+        } else if (!cur && p !== "autre") throw fail(400, "Ajoutez la cl\xE9 du compte.");
+        if (k && p !== "autre") {
+          try {
+            await LIRE[p](k, { ...cur || {}, ...r, provider: p, label: r.label || (cur || {}).label, info: {}, limits: {} });
+          } catch (e) {
+            throw fail(400, e.lisible ? `${F.nom} : ${e.message.toLowerCase()}.` : `${F.nom} n\u2019a pas pu \xEAtre lu. R\xE9essayez.`);
+          }
+          r.vault_id = await D.rpc("cc_vault_put", { p_old: cur && cur.vault_id || null, p_name: "cc:quota:" + p, p_value: k }), r.hint = k.slice(-4), r.error = "";
+        }
+        let [a] = cur ? await D.upd("cc_accounts", { id: cur.id }, r) : await D.ins("cc_accounts", { ...r, provider: p });
+        await D.upd("cc_accounts", { id: a.id }, { tried_at: null }), await c.audit(cur ? "quota.compte_modifie" : "quota.compte_ajoute", null, { nom: F.nom + " : " + a.label, cle: k ? "remplac\xE9e" : void 0 });
+        let s = a.active ? await relever(a.id, !0) : null;
+        return { compte: vue(await compte(a.id)), releve: s };
+      },
+      "POST quotas/retirer": async (c) => {
+        A.fresh(c.session);
+        let a = await compte(c.body.id);
+        if (a.builtin) throw fail(400, "Ce compte fait partie de 221 Digital. Vous pouvez le mettre en pause.");
+        return await D.del("cc_accounts", { id: a.id }), await c.audit("quota.compte_retire", null, { nom: a.label }), {};
+      },
+      "POST quotas/relever": async (c) => {
+        let l = c.body.id ? [await compte(c.body.id)] : await D.q("cc_accounts", "active=is.true&provider=not.in.(blob,autre)"), out = [];
+        for (let i = 0; i < l.length; i += 4) out.push(...await Promise.all(l.slice(i, i + 4).map((a) => relever(a.id, !0))));
+        return { lus: out.filter((x) => x && x.ok).length, echecs: out.filter((x) => x && !x.ok).length };
+      },
+      "POST quotas/lier": async (c) => {
+        let r = await D.one("cc_resources", { id: id(c.body.id) });
+        if (!r) throw fail(404, "\xC9l\xE9ment introuvable.");
+        let p = c.body.project_id ? id(c.body.project_id) : null;
+        if (p && !await D.one("cc_projects", { id: p }, "select=id")) throw fail(404, "Projet introuvable.");
+        return await D.upd("cc_resources", { id: r.id }, { project_id: p, link_manual: !0 }), {};
+      },
+      "POST quotas/saisir": async (c) => {
+        let a = await compte(c.body.id), k = String(c.body.k || ""), M = L.MESURES[a.provider][k], v = Number(c.body.valeur), cle = String(c.body.ressource || "compte").replace(/^eq:/, "").slice(0, 100);
+        if (!M || !M[3]) throw fail(400, "Cette mesure est lue automatiquement.");
+        if (!(v >= 0 && v < 1e18) || c.body.valeur === "") throw fail(400, "Valeur invalide.");
+        let i = a.info || {};
+        return await D.upd("cc_accounts", { id: a.id }, { info: { ...i, releves: { ...i.releves || {}, [cle + ":" + k]: { v, at: now() } } }, tried_at: null }), await relever(a.id, !0), {};
+      },
+      "POST quotas/seuils": async (c) => {
+        let w = Number(c.body.warn), k = Number(c.body.crit);
+        if (!(w >= 30 && w < k && k <= 100)) throw fail(400, "Le premier seuil doit \xEAtre plus bas que le second, entre 30 et 100 %.");
+        return await D.up("cc_settings", { key: "quotas", value: { warn: w, crit: k }, updated_at: now() }, "key"), await c.audit("quota.seuils", null, { nom: `${w} % et ${k} %` }), { seuils: { warn: w, crit: k } };
+      }
+    });
+    async function jeton(p) {
+      let a = await D.one("cc_accounts", { provider: p, active: !0, status: "actif" });
+      return a ? cleDe(a) : null;
+    }
+    async function commits(n = 15) {
+      let e = process.env, depot = (e.VERCEL_GIT_REPO_OWNER || "senluxe") + "/" + (e.VERCEL_GIT_REPO_SLUG || "221.digital-"), k = null;
+      try {
+        k = await jeton("github");
+      } catch {
+      }
+      if (e.CC_SITE !== "non" || e.CC_API_GITHUB) try {
+        let r = await fetch(`${base("github")}/repos/${depot}/commits?per_page=${n}&sha=main`, { headers: { "User-Agent": "221-digital-centre", Accept: "application/vnd.github+json", ...k ? { Authorization: "Bearer " + k } : {} }, signal: AbortSignal.timeout(6e3) });
+        if (r.ok) return (await r.json()).map((x) => ({ sha: x.sha.slice(0, 7), text: x.commit.message.split(`
+`)[0].slice(0, 160), at: x.commit.committer.date }));
+      } catch {
+      }
+      return e.VERCEL_GIT_COMMIT_SHA ? [{ sha: e.VERCEL_GIT_COMMIT_SHA.slice(0, 7), text: String(e.VERCEL_GIT_COMMIT_MESSAGE || "").split(`
+`)[0].slice(0, 160), at: null, seule: !0 }] : [];
+    }
+    module.exports = { routes, commits, jeton, relever, passer, LIRE, seuils };
+  }
+});
+
+// lib/centre/rappels.js
+var require_rappels = __commonJS({
+  "lib/centre/rappels.js"(exports, module) {
+    "use strict";
+    var D = require_db(), X = require_alerts(), R = require_rythme(), L = require_limites(), { fail } = D, now = () => (/* @__PURE__ */ new Date()).toISOString(), JOUR = 864e5, TZ = "Africa/Dakar", frd = (d) => String(d).slice(0, 10).split("-").reverse().join("/"), fcfa = (n) => Number(n || 0).toLocaleString("fr-FR").replace(/[\u202f\u00a0]/g, " ") + " F CFA", PERIODE = { free: "Gratuit", month: "Mensuel", quarter: "Trimestriel", semester: "Semestriel", year: "Annuel" }, DEFAUT = { on: !0, mail: !0, days: [10, 5, 3, 1], heure: 8, objet: "Rappel de renouvellement \u2014 Projet {{projet}}", texte: `Le projet {{projet}} arrive \xE0 \xE9ch\xE9ance {{delai}}.
+
+Date d\u2019\xE9ch\xE9ance : {{echeance}}
+Abonnement : {{abonnement}}
+Montant : {{montant}}
+Client : {{client}}
+T\xE9l\xE9phone : {{telephone}}
+Site : {{site}}` }, reglage = async () => {
+      let r = await D.one("cc_settings", { key: "rappels" });
+      return { ...DEFAUT, ...r && r.value || {} };
+    }, pour = (g, p) => {
+      let r = p.reminders || {}, o = { ...g };
+      for (let k of ["on", "mail", "days", "objet", "texte"]) r[k] !== void 0 && r[k] !== null && r[k] !== "" && (o[k] = r[k]);
+      return o.emails = r.emails || [], g.on || (o.on = !1), o;
+    }, delai = (j) => j < 0 ? `est d\xE9pass\xE9e de ${-j} jour${j < -1 ? "s" : ""}` : j === 0 ? "aujourd\u2019hui" : j === 1 ? "demain" : `dans ${j} jours`;
+    function remplir(t, p, date, j) {
+      let V = { projet: p.name, echeance: frd(date), delai: delai(j), jours: String(j), abonnement: [p.plan, PERIODE[p.period]].filter(Boolean).join(", "), montant: p.period === "free" ? "Gratuit" : fcfa(p.price_xof), client: p.owner_name || "non renseign\xE9", telephone: p.phone || "non renseign\xE9", site: p.site_url || "non renseign\xE9", debut: p.start_date ? frd(p.start_date) : "non renseign\xE9" };
+      return String(t).replace(/\{\{(\w+)\}\}/g, (m, k) => Object.hasOwn(V, k) ? V[k] : m);
+    }
+    async function envoyer({ kind, severity, subject, body, dedupe, emails }) {
+      let n = await X.mail({ kind, severity, subject, body, dedupe }), l = (emails || []).filter(Boolean).map((e) => ({ recipient: e, kind, severity, subject, body, dedupe: dedupe + ":" + e }));
+      return l.length && await D.ins("cc_emails", l, "dedupe"), n + l.length;
+    }
+    var joursAvant = (d, auj) => Math.round((Date.parse(d) - Date.parse(auj)) / JOUR);
+    function prevus(g, p, auj) {
+      let r = pour(g, p), out = [];
+      if (!r.on || p.status !== "active") return out;
+      for (let [type, d] of [["renouvellement", p.period === "free" ? null : p.next_due], ["fin", p.end_date]]) {
+        if (!d || type === "fin" && d === p.next_due && p.period !== "free") continue;
+        let j = joursAvant(d, auj);
+        for (let n of r.days) n <= j && out.push({ type, date: d, avant: n, le: new Date(Date.parse(d) - n * JOUR).toISOString().slice(0, 10) });
+      }
+      return out.sort((a, b) => a.le < b.le ? -1 : 1);
+    }
+    async function projets() {
+      let g = await reglage();
+      if (!g.on) return 0;
+      let l = R.local(Date.now(), TZ);
+      if (l.min < g.heure * 60) return 0;
+      let n = 0;
+      for (let p of await D.q("cc_shops", "status=eq.active&select=id,name,owner_name,phone,site_url,plan,period,price_xof,start_date,next_due,end_date,reminders,status&limit=2000")) {
+        let r = pour(g, p);
+        if (r.on)
+          for (let [type, d] of [["renouvellement", p.period === "free" ? null : p.next_due], ["fin", p.end_date]]) {
+            if (!d || type === "fin" && d === p.next_due && p.period !== "free") continue;
+            let j = joursAvant(d, l.date);
+            if (j < 0) continue;
+            let t = [...r.days].sort((a, b) => a - b).find((x) => x === j || x === j + 1);
+            if (t === void 0) continue;
+            let fin = type === "fin", key = `${fin ? "fin" : "renouv"}:${p.id}:${d}:${t}`, titre = remplir(fin ? "Fin de projet \u2014 {{projet}}" : r.objet, p, d, j), corps = remplir(fin ? `Le projet {{projet}} se termine {{delai}}.
+
+Date de fin : {{echeance}}
+Client : {{client}}
+T\xE9l\xE9phone : {{telephone}}
+Site : {{site}}` : r.texte, p, d, j), [f] = await D.ins("cc_notifications", { kind: "reminder", severity: j <= 3 ? "warning" : "info", title: `${p.name} : ${fin ? "fin du projet" : "renouvellement"} ${delai(j)}`, body: `${frd(d)}${fin || p.period === "free" ? "" : ", " + fcfa(p.price_xof)}`, project_id: p.id, dedupe: key }, "dedupe");
+            f && (n++, r.mail && await envoyer({ kind: "payment", severity: "warning", subject: titre, body: `${corps}
+
+Ouvrir le projet : https://www.221.digital/admin?=1#/boutique/${p.id}/abonnement`, dedupe: key, emails: r.emails }));
+          }
+      }
+      return n;
+    }
+    async function perso() {
+      let n = 0;
+      for (let x of await D.q("cc_reminders", `active=is.true&next_at=lte.${now()}&order=next_at&limit=100`)) {
+        let nx = R.suivant(x.rule, x.start_at, Date.now());
+        nx && x.end_at && nx > new Date(x.end_at).toISOString() && (nx = null);
+        let [y] = await D.upd("cc_reminders", `id=eq.${x.id}&next_at=eq.${D.e(x.next_at)}`, { next_at: nx, last_at: now(), sent: x.sent + 1, active: !!nx });
+        if (!y) continue;
+        n++;
+        let [p, a] = await Promise.all([x.project_id ? D.one("cc_projects", { id: x.project_id }, "select=name,next_due,deleted_at") : null, x.account_id ? D.one("cc_accounts", { id: x.account_id }, "select=label,provider") : null]);
+        if (p && p.deleted_at) continue;
+        let key = `rappel:${x.id}:${x.next_at}`, corps = [x.body, p && "Projet : " + p.name, a && `Service : ${L.FOURNISSEURS[a.provider].nom}, ${a.label}`, x.amount && "Montant : " + x.amount, "Pr\xE9vu le " + X.when(x.next_at) + " (heure de Dakar)", nx && "Prochain rappel le " + X.when(nx)].filter(Boolean).join(`
+`);
+        await D.ins("cc_notifications", { kind: "reminder", severity: "warning", title: "Rappel : " + x.title, body: corps.replace(/\n/g, " \xB7 ").slice(0, 400), project_id: x.project_id, dedupe: key }, "dedupe"), x.by_mail && await envoyer({ kind: "note", severity: "warning", subject: "Rappel \u2014 " + x.title, body: corps, dedupe: key, emails: x.emails });
+      }
+      return n;
+    }
+    async function comptes() {
+      let l = R.local(Date.now(), TZ), g = await reglage();
+      if (!g.on || l.min < g.heure * 60) return 0;
+      let n = 0;
+      for (let a of await D.q("cc_accounts", `active=is.true&renew_on=gte.${l.date}&renew_on=lte.${new Date(Date.parse(l.date) + 60 * JOUR).toISOString().slice(0, 10)}`)) {
+        let j = joursAvant(a.renew_on, l.date), t = [...g.days].sort((x, y) => x - y).find((x) => x === j || x === j + 1);
+        if (t === void 0) continue;
+        let F = L.FOURNISSEURS[a.provider], key = `abo:${a.id}:${a.renew_on}:${t}`, titre = `Rappel de renouvellement \u2014 ${F.nom}, ${a.label}`, corps = `L\u2019abonnement ${F.nom} \xAB ${a.label} \xBB se renouvelle ${delai(j)}.
+
+Date : ${frd(a.renew_on)}${a.plan ? `
+Formule : ` + (F.plans[a.plan] || a.plan) : ""}${a.amount ? `
+Montant : ${Number(a.amount).toLocaleString("fr-FR")} ${a.currency === "XOF" ? "F CFA" : a.currency}` : ""}`, [f] = await D.ins("cc_notifications", { kind: "reminder", severity: "warning", title: titre, body: "Renouvellement " + delai(j) + ", le " + frd(a.renew_on), dedupe: key }, "dedupe");
+        f && (n++, g.mail && await envoyer({ kind: "payment", severity: "warning", subject: titre, body: corps, dedupe: key }));
+      }
+      return n;
+    }
+    var passer = async () => await projets() + await perso() + await comptes(), UUID = /^[0-9a-f]{8}-[0-9a-f-]{27}$/, id = (v) => {
+      if (!UUID.test(String(v || ""))) throw fail(400, "R\xE9f\xE9rence invalide.");
+      return String(v);
+    }, str = (v, n, l, min = 0) => {
+      let s = String(v ?? "").trim();
+      if (s.length < min) throw fail(400, l + " : champ obligatoire.");
+      if (s.length > n) throw fail(400, `${l} : ${n} caract\xE8res maximum.`);
+      return s;
+    }, mails = (v) => {
+      let l = [...new Set([].concat(v || []).flatMap((x) => String(x).toLowerCase().split(/[\s,;]+/)).filter(Boolean))], bad = l.find((x) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x));
+      if (bad) throw fail(400, "Adresse e-mail invalide : " + bad.slice(0, 80));
+      if (l.length > 10) throw fail(400, "10 adresses maximum.");
+      return l;
+    }, jours = (v) => {
+      let l = [...new Set([].concat(v || []).map(Number))];
+      if (!l.length || l.length > 8 || l.some((x) => !Number.isInteger(x) || x < 0 || x > 365)) throw fail(400, "Choisissez entre 1 et 8 d\xE9lais, de 0 \xE0 365 jours.");
+      return l.sort((a, b) => b - a);
+    }, nettoyer = (b) => {
+      b = b || {};
+      let o = {};
+      return b.on !== void 0 && (o.on = !!b.on), b.mail !== void 0 && (o.mail = !!b.mail), b.days && [].concat(b.days).length && (o.days = jours(b.days)), b.objet && (o.objet = str(b.objet, 180, "Objet")), b.texte && (o.texte = str(b.texte, 3e3, "Texte")), b.emails && [].concat(b.emails).length && (o.emails = mails(b.emails)), o;
+    };
+    function regle(r) {
+      if (!r || !r.unit) return { tz: R.TZ[(r || {}).tz] ? r.tz : TZ };
+      if (!["hour", "day", "week", "month", "year"].includes(r.unit)) throw fail(400, "Fr\xE9quence inconnue.");
+      let n = Number(r.n || 1);
+      if (!Number.isInteger(n) || n < 1 || n > 365) throw fail(400, "Fr\xE9quence : nombre entre 1 et 365.");
+      let o = { tz: R.TZ[r.tz] ? r.tz : TZ, unit: r.unit, n }, j = [...new Set([].concat(r.days || []).map(Number).filter((x) => x >= 1 && x <= 7))].sort();
+      return r.unit === "week" && j.length && (o.days = j), o;
+    }
+    var routes = () => ({
+      "GET rappels": async () => {
+        let [l, g, shops, env, mail, cpt] = await Promise.all([D.q("cc_reminders", "order=active.desc,next_at.asc.nullslast,updated_at.desc&limit=500"), reglage(), D.q("cc_shops", "status=eq.active&select=id,name,period,price_xof,plan,next_due,end_date,start_date,reminders,status&limit=2000"), D.q("cc_emails", "or=(dedupe.like.renouv:*,dedupe.like.fin:*,dedupe.like.rappel:*,dedupe.like.abo:*)&select=id,recipient,subject,status,error,created_at,sent_at,delivered_at&order=created_at.desc&limit=60"), D.one("cc_settings", { key: "mail" }), D.q("cc_recipients", "active=is.true&select=email,kinds")]), auj = R.local(Date.now(), TZ).date;
+        return { rappels: l, reglage: g, defaut: DEFAUT, prevus: shops.flatMap((p) => prevus(g, p, auj).map((x) => ({ ...x, id: p.id }))).sort((a, b) => a.le < b.le ? -1 : 1).slice(0, 80), envois: env, mail: { connecte: !!(mail && mail.value.vault), renouvellement: cpt.filter((x) => x.kinds.includes("payment")).map((x) => x.email), perso: cpt.filter((x) => x.kinds.includes("note")).map((x) => x.email) } };
+      },
+      "POST rappel/reglage": async (c) => {
+        let b = c.body, h = Number(b.heure);
+        if (!Number.isInteger(h) || h < 0 || h > 23) throw fail(400, "Heure invalide.");
+        let v = { on: !!b.on, mail: !!b.mail, days: jours(b.days), heure: h, objet: str(b.objet, 180, "Objet", 3), texte: str(b.texte, 3e3, "Texte", 3) };
+        return await D.up("cc_settings", { key: "rappels", value: v, updated_at: now() }, "key"), await c.audit("rappel.reglage"), { reglage: v };
+      },
+      "POST rappel/projet": async (c) => {
+        let [p] = await D.upd("cc_projects", { id: id(c.body.id) }, { reminders: nettoyer(c.body.reminders), updated_at: now() });
+        if (!p) throw fail(404, "Projet introuvable.");
+        return await c.audit("rappel.projet", p), {};
+      },
+      "POST rappel/apercu": async (c) => {
+        let g = await reglage(), p = c.body.id ? await D.one("cc_shops", { id: id(c.body.id) }) : null;
+        if (!p) throw fail(404, "Choisissez un projet.");
+        let r = pour(g, { reminders: nettoyer(c.body.reminders) }), d = p.next_due || R.local(Date.now(), TZ).date, j = joursAvant(d, R.local(Date.now(), TZ).date);
+        return { objet: remplir(c.body.objet || r.objet, p, d, j), texte: remplir(c.body.texte || r.texte, p, d, j) };
+      },
+      "POST rappel/dates": async (c) => {
+        let t = new Date(c.body.start_at);
+        if (isNaN(t)) throw fail(400, "Date invalide.");
+        let r = regle(c.body.rule), out = [], x = t.getTime() > Date.now() ? t.toISOString() : R.suivant(r, t.toISOString(), Date.now());
+        for (let i = 0; x && i < 5 && !(c.body.end_at && x > new Date(c.body.end_at).toISOString()); i++)
+          out.push(x), x = r.unit ? R.suivant(r, t.toISOString(), Date.parse(x)) : null;
+        return { dates: out };
+      },
+      "POST rappel/save": async (c) => {
+        let b = c.body, cur = b.id ? await D.one("cc_reminders", { id: id(b.id) }) : null;
+        if (b.id && !cur) throw fail(404, "Rappel introuvable.");
+        let t = new Date(b.start_at);
+        if (!b.start_at || isNaN(t)) throw fail(400, "Choisissez la date et l\u2019heure.");
+        let rule = regle(b.rule), end = b.end_at ? new Date(b.end_at) : null;
+        if (end && (isNaN(end) || end <= t)) throw fail(400, "La fin doit \xEAtre apr\xE8s le premier rappel.");
+        let nx = R.suivant(rule, t.toISOString(), Date.now() - 1e3), actif = b.active !== !1;
+        if (actif && (!nx || end && nx > end.toISOString())) throw fail(400, "Cette date est d\xE9j\xE0 pass\xE9e.");
+        let kind = ["libre", "renouvellement", "depense"].includes(b.kind) ? b.kind : "libre", r = { title: str(b.title, 160, "Titre", 1), body: str(b.body, 4e3, "Texte"), kind, project_id: b.project_id ? id(b.project_id) : null, account_id: b.account_id ? id(b.account_id) : null, amount: str(b.amount, 60, "Montant"), start_at: t.toISOString(), rule, end_at: end ? end.toISOString() : null, next_at: nx, active: actif, by_mail: b.by_mail !== !1, emails: mails(b.emails), updated_at: now() }, [x] = cur ? await D.upd("cc_reminders", { id: cur.id }, r) : await D.ins("cc_reminders", r);
+        return await c.audit(cur ? "rappel.modifie" : "rappel.cree", null, { titre: r.title }), { rappel: x };
+      },
+      "POST rappel/etat": async (c) => {
+        let x = await D.one("cc_reminders", { id: id(c.body.id) });
+        if (!x) throw fail(404, "Rappel introuvable.");
+        if (c.body.remove)
+          return await D.del("cc_reminders", { id: x.id }), await c.audit("rappel.supprime", null, { titre: x.title }), {};
+        let on = !!c.body.active, nx = on ? R.suivant(x.rule, x.start_at, Date.now()) : x.next_at;
+        if (on && !nx) throw fail(400, "La date de ce rappel est pass\xE9e : modifiez-la.");
+        return await D.upd("cc_reminders", { id: x.id }, { active: on, next_at: nx, updated_at: now() }), {};
+      }
+    });
+    module.exports = { passer, projets, perso, routes, nettoyer, prevus, pour, remplir, DEFAUT };
   }
 });
 
@@ -992,12 +1663,16 @@ var require_schema = __commonJS({
       function defaultSettings() {
         return normalizeSettings({});
       }
+      let marque = (m) => {
+        let v = (x) => /^\/api\/media\/[a-f0-9]{20}\.\w+$/.test(x || "") ? x : "";
+        return m && v(m.sombre) ? { orig: v(m.orig), clair: v(m.clair), sombre: v(m.sombre) } : null;
+      };
       function normalizeSettings(s) {
         s = s || {};
         let pub = s.public || {}, prv = s.private || {}, idn = pub.identity || {}, seo = pub.seo || {}, pb = pub.publication || {}, fm = pub.forms || {}, sd = prv.sectionDefaults || {};
         return {
           public: {
-            identity: { name: str(idn.name, 120), tagline: str(idn.tagline, 200), email: str(idn.email, 160), phone: str(idn.phone, 60), whatsapp: str(idn.whatsapp, 60), address: str(idn.address, 240), themeColor: /^#[0-9a-f]{6}$/i.test(idn.themeColor || "") ? idn.themeColor : "" },
+            identity: { name: str(idn.name, 120), tagline: str(idn.tagline, 200), email: str(idn.email, 160), phone: str(idn.phone, 60), whatsapp: str(idn.whatsapp, 60), address: str(idn.address, 240), themeColor: /^#[0-9a-f]{6}$/i.test(idn.themeColor || "") ? idn.themeColor : "", logo: marque(idn.logo), symbole: marque(idn.symbole) },
             seo: { title: str(seo.title, 160), description: str(seo.description, 400), keywords: str(seo.keywords, 400), ogImage: str(seo.ogImage, 400), canonical: /^(https?:\/\/[^\s]+)?$/.test(seo.canonical || "") ? str(seo.canonical, 300) : "", noindex: !!seo.noindex, jsonLd: !!seo.jsonLd, robotsExtra: str(seo.robotsExtra, 2e3) },
             publication: { pollSeconds: num(pb.pollSeconds, 10, 300, 30), maintenance: !!pb.maintenance, maintenanceTitle: str(pb.maintenanceTitle, 160), maintenanceText: str(pb.maintenanceText, 600) },
             forms: { serviceId: str(fm.serviceId, 80), templateId: str(fm.templateId, 80), publicKey: str(fm.publicKey, 80), toEmail: str(fm.toEmail, 160) }
@@ -1017,7 +1692,7 @@ var require_schema = __commonJS({
 var require_content = __commonJS({
   "lib/content.js"(exports, module) {
     "use strict";
-    var crypto = __require("node:crypto"), { getJSON, putJSON, store, updateJSON } = require_store(), P_CONTENT = "content/site.json", MAX_VERSIONS = 60, sha1 = (b) => crypto.createHash("sha1").update(b).digest("hex"), S = require_schema(), { cleanHtml, cleanCss, normalizeSettings } = S, bad = S.bad;
+    var crypto = __require("node:crypto"), { getJSON, putJSON, store, updateJSON, apres } = require_store(), P_CONTENT = "content/site.json", MAX_VERSIONS = 60, sha1 = (b) => crypto.createHash("sha1").update(b).digest("hex"), S = require_schema(), { cleanHtml, cleanCss, normalizeSettings } = S, bad = S.bad;
     function validateImageRef(v, where) {
       if (v = String(v ?? ""), !v) return "";
       if (v.startsWith("data:image/")) {
@@ -1034,8 +1709,8 @@ var require_content = __commonJS({
         if (!p || typeof p.url != "string" || !/^https?:\/\//i.test(p.url)) throw bad("Un projet a une adresse invalide (http/https obligatoire).");
         validateImageRef(p.img, "projet");
       }
-      for (let l of d.logos || []) validateImageRef(l.src, "logo");
-      for (let c of d.clients || []) validateImageRef(c.logo, "client");
+      for (let l of d.logos || []) for (let k of ["src", "orig", "clair", "sombre"]) validateImageRef(l[k], "logo");
+      for (let c of d.clients || []) for (let k of ["logo", "orig", "clair", "sombre"]) validateImageRef(c[k], "client");
       if (validateImageRef(d.hero, "hero"), d.sections !== void 0) {
         if (!Array.isArray(d.sections)) throw bad("Le champ \xAB sections \xBB doit \xEAtre une liste.");
         d.sections = d.sections.slice(0, 200).map((s) => S.normalizeSection(s, { strict: !0 }));
@@ -1058,7 +1733,7 @@ var require_content = __commonJS({
     }
     async function readContent() {
       let r = await getJSON(P_CONTENT);
-      return r ? { data: r.data, rev: r.etag } : { data: null, rev: "none" };
+      return r ? { data: r.data, rev: r.etag, lu: r } : { data: null, rev: "none" };
     }
     function summarize(prev, next) {
       let cnt = (k) => (Array.isArray(next[k]) ? next[k].length : 0) - (prev && Array.isArray(prev[k]) ? prev[k].length : 0), parts = [], changed = (k) => JSON.stringify((prev || {})[k] || (Array.isArray(next[k]) ? [] : void 0)) !== JSON.stringify(next[k] || (Array.isArray(next[k]) ? [] : void 0)), label = { projects: "projets", logos: "logos", clients: "clients", reviews: "avis", sections: "sections" };
@@ -1101,9 +1776,9 @@ var require_content = __commonJS({
       }
       return out.slice(0, 60);
     }
-    async function writeContent(data, baseRev, who, label) {
+    async function writeContent(data, baseRev, who, label, lu) {
       validateContent(data);
-      let cur = await getJSON(P_CONTENT), curRev = cur ? cur.etag : "none";
+      let cur = lu || await getJSON(P_CONTENT), curRev = cur ? cur.etag : "none";
       if (baseRev != null && baseRev !== curRev) {
         let e = new Error("Le site a \xE9t\xE9 modifi\xE9 depuis votre derni\xE8re lecture (autre onglet ou appareil). Rien n'a \xE9t\xE9 \xE9cras\xE9 : rechargez le gestionnaire puis refaites la modification.");
         throw e.status = 409, e.code = "conflict", e;
@@ -1130,15 +1805,20 @@ var require_content = __commonJS({
         return Promise.all(list.slice(0, Math.max(0, list.length - MAX_VERSIONS)).map((x) => store().del(x.pathname)));
       }).catch(() => {
       });
-      return await Promise.all([journal, menage]), { rev: back.etag, savedAt: t, summary, changes: changements(cur && cur.data, data) };
+      return await apres(Promise.all([journal, menage])), { rev: back.etag, savedAt: t, summary, changes: changements(cur && cur.data, data) };
     }
-    async function listVersions() {
-      let list = (await store().list("history/")).filter((b) => /history\/v-/.test(b.pathname)).sort((a, b) => b.pathname.localeCompare(a.pathname)).slice(0, MAX_VERSIONS), lus = await Promise.all(list.slice(0, 30).map((b) => getJSON(b.pathname).catch(() => null))), out = [];
-      for (let [i, b] of list.slice(0, 30).entries()) {
-        let j = lus[i];
-        j && out.push({ id: b.pathname.replace("history/", "").replace(".json", ""), t: j.data.t, label: j.data.label, by: j.data.by, size: b.size, counts: counts(j.data.data) });
+    var vues = /* @__PURE__ */ new Map(), lireVersion = async (p) => {
+      if (!vues.has(p)) {
+        let j = await getJSON(p).catch(() => null);
+        if (!j) return null;
+        vues.set(p, { t: j.data.t, label: j.data.label, by: j.data.by, counts: counts(j.data.data) }), vues.size > 200 && vues.delete(vues.keys().next().value);
       }
-      return out;
+      return vues.get(p);
+    };
+    async function listVersions(n = 30) {
+      let list = (await store().list("history/")).filter((b) => /history\/v-/.test(b.pathname)).sort((a, b) => b.pathname.localeCompare(a.pathname)).slice(0, MAX_VERSIONS), lus = await Promise.all(list.slice(0, n).map((b) => lireVersion(b.pathname))), out = [];
+      for (let [i, b] of list.slice(0, n).entries()) lus[i] && out.push({ id: b.pathname.replace("history/", "").replace(".json", ""), size: b.size, ...lus[i] });
+      return out.total = list.length, out;
     }
     function counts(d) {
       return d = d || {}, { projects: (d.projects || []).length, logos: (d.logos || []).length, clients: (d.clients || []).length, reviews: (d.reviews || []).length, sections: (d.sections || []).length };
@@ -1326,7 +2006,7 @@ var require_auth2 = __commonJS({
 var require_page = __commonJS({
   "lib/centre/page.js"(exports, module) {
     "use strict";
-    module.exports.HTML = `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><meta name="theme-color" content="#070B18"><title>Administration centrale \u2014 221 Digital</title><link rel="icon" href="/favicon.ico"><link rel="preload" as="font" type="font/woff2" href="/centre/police/inter.woff2" crossorigin><link rel="preload" as="font" type="font/woff2" href="/centre/police/space-grotesk.woff2" crossorigin><link rel="stylesheet" href="/centre/assets/centre-a03beb58.css"><link rel="modulepreload" href="/centre/assets/c-BKYSIFAH.js"><link rel="modulepreload" href="/centre/assets/c-V5FIVPUP.js"></head><body><div id="app"></div><script type="module" src="/centre/assets/app-WEB4PGDR.js"></script></body></html>
+    module.exports.HTML = `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><meta name="theme-color" content="#070B18"><title>Administration centrale \u2014 221 Digital</title><link rel="icon" href="/favicon.ico"><link rel="preload" as="font" type="font/woff2" href="/centre/police/inter.woff2" crossorigin><link rel="preload" as="font" type="font/woff2" href="/centre/police/space-grotesk.woff2" crossorigin><link rel="stylesheet" href="/centre/assets/centre-8ad09ba6.css"><link rel="modulepreload" href="/centre/assets/c-OHOTTLNX.js"><link rel="modulepreload" href="/centre/assets/c-KRP345QA.js"><link rel="modulepreload" href="/centre/assets/c-6ZDK5XPD.js"></head><body><div id="app"></div><script type="module" src="/centre/assets/app-UMKAITBA.js"></script></body></html>
 `;
     module.exports.CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: https:; connect-src 'self' https://*.supabase.co; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
   }
@@ -1336,7 +2016,7 @@ var require_page = __commonJS({
 var require_centre = __commonJS({
   "api/centre.js"(exports, module) {
     "use strict";
-    var crypto = __require("node:crypto"), D = require_db(), A = require_auth(), H = require_health(), M = require_messages(), X = require_alerts(), Mail = require_mail(), Bk = require_backup(), R = require_rythme(), Act = require_activite(), { fail } = D, now = () => (/* @__PURE__ */ new Date()).toISOString(), today = () => now().slice(0, 10), UUID = /^[0-9a-f]{8}-[0-9a-f-]{27}$/, id = (v) => {
+    var crypto = __require("node:crypto"), D = require_db(), A = require_auth(), H = require_health(), M = require_messages(), X = require_alerts(), Mail = require_mail(), Bk = require_backup(), R = require_rythme(), Act = require_activite(), Q = require_quotas(), Ra = require_rappels(), { fail } = D, now = () => (/* @__PURE__ */ new Date()).toISOString(), today = () => now().slice(0, 10), UUID = /^[0-9a-f]{8}-[0-9a-f-]{27}$/, id = (v) => {
       if (!UUID.test(String(v || ""))) throw fail(400, "R\xE9f\xE9rence invalide.");
       return String(v);
     }, str = (v, max, name, min = 0) => {
@@ -1369,13 +2049,13 @@ var require_centre = __commonJS({
       }
       if (u.protocol !== "https:" || !u.hostname.includes(".") || u.username) throw fail(400, `${name} : une adresse https est attendue.`);
       return u.href;
-    }, slugify = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60), DEFAULTS = { general: { platform_name: "221 Digital", support_email: "", support_phone: "" }, maintenance: { client_closed: !1, message: "" }, notifications: { due: !0, due_days: 7, late: !0, incidents: !0, signups: !0 }, tasks: { health_minutes: 15 }, sessions: { client_days: 30 }, domains: { alert_ssl_days: 14 } };
+    }, slugify = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60), DEFAULTS = { general: { platform_name: "221 Digital", support_email: "", support_phone: "" }, maintenance: { client_closed: !1, message: "" }, notifications: { late: !0, incidents: !0, signups: !0 }, tasks: { health_minutes: 15 }, sessions: { client_days: 30 }, domains: { alert_ssl_days: 14 } };
     async function settings() {
       let rows = await D.q("cc_settings", "select=key,value"), s = JSON.parse(JSON.stringify(DEFAULTS));
       for (let r of rows) s[r.key] && Object.assign(s[r.key], r.value);
       return s;
     }
-    var HEX = /^#[0-9a-f]{6}$/i, IMG = /^\/api\/centre\?c=image&id=[0-9a-f]{8}-[0-9a-f-]{27}$/, img = (v, l) => v ? IMG.test(v) ? v : url(v, l) : "", opt = (v, l, d) => l.includes(v) ? v : d, ARTS = ["megaphone", "calendrier", "sablier", "outils", "cadeau", "fusee", "etoile", "alerte", "bouclier", "graphique", "carte", "coupe", "livraison", "idee", "coeur", "boutique"];
+    var OFFRES = ["Classique", "Pro", "Business"], HEX = /^#[0-9a-f]{6}$/i, IMG = /^\/api\/centre\?c=image&id=[0-9a-f]{8}-[0-9a-f-]{27}$/, img = (v, l) => v ? IMG.test(v) ? v : url(v, l) : "", opt = (v, l, d) => l.includes(v) ? v : d, ARTS = ["megaphone", "calendrier", "sablier", "outils", "cadeau", "fusee", "etoile", "alerte", "bouclier", "graphique", "carte", "coupe", "livraison", "idee", "coeur", "boutique"];
     function design(d) {
       d = d || {};
       let o = { v: 6, format: pick(d.format || "standard", ["bandeau", "compact", "standard", "grand"], "Format"), position: pick(d.position || "centre", ["haut", "bas", "centre", "gauche", "droite", "plein"], "Position"), radius: int(d.radius ?? 16, 0, 32, "Arrondi"), align: pick(d.align || "left", ["left", "center"], "Alignement") };
@@ -1410,7 +2090,7 @@ var require_centre = __commonJS({
     async function tick() {
       let [s, shops] = await Promise.all([settings(), D.q("cc_shops", "status=eq.active&select=id,name,next_due,days_left,sub_status,price_xof,health")]), out = [];
       for (let p of shops) {
-        s.notifications.late && p.sub_status === "retard" ? out.push({ kind: "payment", severity: "critical", title: `Paiement en retard : ${p.name}`, body: `\xC9ch\xE9ance du ${frd(p.next_due)}`, project_id: p.id, dedupe: `late:${p.id}:${p.next_due}` }) : s.notifications.due && p.price_xof > 0 && p.days_left != null && p.days_left >= 0 && p.days_left <= s.notifications.due_days && out.push({ kind: "payment", severity: "warning", title: `\xC9ch\xE9ance proche : ${p.name}`, body: `\xC0 r\xE9gler le ${frd(p.next_due)}`, project_id: p.id, dedupe: `due:${p.id}:${p.next_due}` });
+        s.notifications.late && p.sub_status === "retard" && out.push({ kind: "payment", severity: "critical", title: `Paiement en retard : ${p.name}`, body: `\xC9ch\xE9ance du ${frd(p.next_due)}`, project_id: p.id, dedupe: `late:${p.id}:${p.next_due}` });
         let ssl = ((p.health || {}).domain || {}).data;
         ssl && ssl.ssl_days != null && ssl.ssl_days <= s.domains.alert_ssl_days && out.push({ kind: "domain", severity: "warning", title: `Certificat SSL \xE0 surveiller : ${p.name}`, body: `Expire dans ${ssl.ssl_days} jours`, project_id: p.id, dedupe: `ssl:${p.id}:${ssl.ssl_until}` });
       }
@@ -1443,7 +2123,7 @@ var require_centre = __commonJS({
       let t = Date.now(), s = Object.values(ses && ses.data.sessions || {}).filter((x) => x.exp > t);
       return { available: !0, days: hits && hits.data.days || {}, sessions: s.map((x) => ({ created: x.created, last: x.last, exp: x.exp, ua: x.ua, role: x.role })), events: (lg && lg.data.events || []).slice(0, 30).map((x) => ({ t: x.t, ok: x.ok, ua: x.ua, note: x.note })) };
     }
-    var SHOP_LIST = "select=id,slug,name,owner_name,email,phone,username,has_code,access_set_at,access_status,site_url,manager_url,status,plan,price_xof,period,start_date,next_due,days_left,created_on,created_at,sub_status,last_paid,paid_total,paid_count,late_amount,online,last_login,last_seen,health,secrets,widget_seen,open_incidents,active_now,left_at,settings,notes,github_owner,github_repo,db_kind,vercel_project&order=created_at.desc&limit=2000", leger = (l) => l.map((s) => {
+    var SHOP_LIST = "select=id,slug,name,owner_name,email,phone,username,has_code,access_set_at,access_status,site_url,manager_url,status,plan,price_xof,period,start_date,next_due,days_left,created_on,created_at,sub_status,last_paid,paid_total,paid_count,late_amount,online,last_login,last_seen,health,secrets,widget_seen,open_incidents,active_now,left_at,settings,notes,github_owner,github_repo,db_kind,vercel_project,end_date,reminders,code_visible&order=created_at.desc&limit=2000", leger = (l) => l.map((s) => {
       let h = {};
       for (let [k, c] of Object.entries(s.health || {})) {
         let d = c.data || {};
@@ -1452,8 +2132,8 @@ var require_centre = __commonJS({
       return { ...s, health: h };
     }), admin = {
       "GET boot": async (c) => {
-        let [shops, st, plans, dash, pl, lock, site, bin] = await Promise.all([D.q("cc_shops", SHOP_LIST), settings(), D.q("plans", "select=id,name,price_month_xof,price_year_xof&active=is.true&order=sort").catch(() => []), D.rpc("cc_dashboard"), D.q("cc_checks", "project_id=is.null&order=created_at.desc&limit=1"), M.globalLock(), siteProjects().catch(() => []), D.q("cc_projects", "deleted_at=not.is.null&select=id").catch(() => [])]), o = {};
-        Object.assign(o, { shops: leger(shops), site, corbeille: bin.length, settings: st, plans, dash, platform: pl[0] || null, lock, production: process.env.VERCEL_ENV === "production" });
+        let [shops, st, plans, dash, pl, lock, site, bin, mas] = await Promise.all([D.q("cc_shops", SHOP_LIST), settings(), D.q("plans", "select=id,name,price_month_xof,price_year_xof&active=is.true&order=sort").catch(() => []), D.rpc("cc_dashboard"), D.q("cc_checks", "project_id=is.null&order=created_at.desc&limit=1"), M.globalLock(), siteProjects().catch(() => []), D.q("cc_projects", "deleted_at=not.is.null&select=id").catch(() => []), D.one("cc_settings", { key: "masques" })]), o = {}, cache = new Set(mas && mas.value.urls || []);
+        Object.assign(o, { shops: leger(shops), site: site.map((x) => cache.has(x.url) ? { ...x, masque: !0 } : x), corbeille: bin.length, settings: st, plans, dash, platform: pl[0] || null, lock, production: process.env.VERCEL_ENV === "production" });
         let h = A.sha(JSON.stringify(o)).slice(0, 20);
         return c.query.get("h") === h ? { same: !0 } : { ...o, h };
       },
@@ -1532,8 +2212,9 @@ var require_centre = __commonJS({
         if (has("email") && (p.email = str(b.email, 200, "E-mail").toLowerCase(), p.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.email)))
           throw fail(400, "E-mail invalide.");
         for (let [k, l] of [["site_url", "Adresse du site"], ["manager_url", "Adresse du gestionnaire"], ["db_url", "URL de la base"], ["vercel_url", "URL Vercel"]]) has(k) && (p[k] = url(b[k], l));
-        has("db_kind") && (p.db_kind = pick(b.db_kind, ["none", "supabase", "neon"], "Base")), has("period") && (p.period = pick(b.period, ["free", "month", "quarter", "semester", "year"], "P\xE9riodicit\xE9")), has("price_xof") && (p.price_xof = int(b.price_xof || 0, 0, 1e8, "Prix"));
-        for (let [k, l] of [["start_date", "Date de d\xE9but"], ["next_due", "Prochain paiement"]]) has(k) && (p[k] = date(b[k], l));
+        if (p.plan && !OFFRES.includes(p.plan) && !(cur && cur.plan === p.plan)) throw fail(400, "Offre : Classique, Pro ou Business.");
+        has("reminders") && (p.reminders = Ra.nettoyer(b.reminders)), has("db_kind") && (p.db_kind = pick(b.db_kind, ["none", "supabase", "neon"], "Base")), has("period") && (p.period = pick(b.period, ["free", "month", "quarter", "semester", "year"], "P\xE9riodicit\xE9")), has("price_xof") && (p.price_xof = int(b.price_xof || 0, 0, 1e8, "Prix"));
+        for (let [k, l] of [["start_date", "Date de d\xE9but"], ["next_due", "Prochain paiement"], ["end_date", "Date de fin"]]) has(k) && (p[k] = date(b[k], l));
         if (b.created_on && (p.created_on = date(b.created_on, "Date de cr\xE9ation")), (has("username") || !cur) && (p.username = String(b.username || "").trim().toLowerCase() || slugify(p.name), !/^[a-z0-9._-]{2,60}$/.test(p.username)))
           throw fail(400, "Nom d\u2019utilisateur : lettres, chiffres, point, tiret (2 \xE0 60).");
         if (p.name && (!cur || p.name !== cur.name)) {
@@ -1555,8 +2236,14 @@ var require_centre = __commonJS({
           } else code = A.genCode();
           p.access_hash = A.hashCode(code), p.access_set_at = now();
         }
+        {
+          let fin = has("end_date") ? p.end_date : cur && cur.end_date, deb = has("start_date") ? p.start_date : cur && cur.start_date;
+          if (fin && deb && fin < deb) throw fail(400, "La date de fin doit \xEAtre apr\xE8s la date de d\xE9but.");
+        }
         p.updated_at = now();
-        let [row] = cur ? await D.upd("cc_projects", { id: cur.id }, p) : await D.ins("cc_projects", p), secrets = b.secrets || {};
+        let [row] = cur ? await D.upd("cc_projects", { id: cur.id }, p) : await D.ins("cc_projects", p);
+        code && await D.rpc("cc_code_set", { p_project: row.id, p_value: code });
+        let secrets = b.secrets || {};
         for (let k of ["github", "database", "vercel"]) secrets[k] && await setSecret(row.id, k, secrets[k]);
         let changed = cur ? Object.keys(p).filter((k) => k !== "updated_at" && String(cur[k] ?? "") !== String(p[k] ?? "")) : [];
         return await c.audit(cur ? "boutique.modifiee" : "boutique.creee", row, cur ? { champs: changed, avant: Object.fromEntries(changed.filter((k) => ["price_xof", "plan", "next_due", "period", "status"].includes(k)).map((k) => [k, cur[k]])), apres: Object.fromEntries(changed.filter((k) => ["price_xof", "plan", "next_due", "period", "status"].includes(k)).map((k) => [k, row[k]])) } : {}), cur || (await settings()).notifications.signups && await D.ins("cc_notifications", { kind: "signup", severity: "success", title: `Nouvelle boutique : ${row.name}`, project_id: row.id }), { shop: await shopById(row.id), code };
@@ -1574,9 +2261,16 @@ var require_centre = __commonJS({
           let w = A.weak(code, 8);
           if (w) throw fail(400, w);
         } else code = A.genCode();
-        await D.upd("cc_projects", { id: s.id }, { access_hash: A.hashCode(code), access_set_at: now(), updated_at: now() });
+        await D.upd("cc_projects", { id: s.id }, { access_hash: A.hashCode(code), access_set_at: now(), updated_at: now() }), await D.rpc("cc_code_set", { p_project: s.id, p_value: code });
         let closed = (await D.upd("cc_client_sessions", `project_id=eq.${s.id}&revoked_at=is.null&ended_at=is.null`, { revoked_at: now() })).length;
         return await c.audit("acces.code_reinitialise", s, { gestionnaire: s.username, sessions_fermees: closed }), { code, closed };
+      },
+      /* Le code est relu dans le coffre après confirmation du code administrateur ; chaque consultation est inscrite au journal */
+      "POST shop/code/voir": async (c) => {
+        A.fresh(c.session);
+        let s = await shopById(c.body.id), code = await D.rpc("cc_code_get", { p_project: s.id });
+        if (!code) throw fail(404, "Ce code a \xE9t\xE9 cr\xE9\xE9 avant le coffre : il ne peut pas \xEAtre relu. Choisissez-en un nouveau.");
+        return await c.audit("acces.code_consulte", s), { code };
       },
       "POST shop/access": async (c) => {
         let s = await shopById(c.body.id), st = pick(c.body.status, ["active", "blocked"], "Acc\xE8s");
@@ -1611,6 +2305,11 @@ var require_centre = __commonJS({
       "POST shop/revoke": async (c) => {
         let s = await shopById(c.body.id), l = await D.upd("cc_client_sessions", `project_id=eq.${s.id}&revoked_at=is.null&ended_at=is.null`, { revoked_at: now() });
         return await c.audit("session.revoquee", s, { type: "toutes", nombre: l.length }), { closed: l.length };
+      },
+      /* Un projet présenté sur le site public n'est jamais ajouté d'office : on peut le retirer des propositions, sans toucher au site */
+      "POST site/masquer": async (c) => {
+        let u = str(c.body.url, 500, "Adresse", 3), cur = await D.one("cc_settings", { key: "masques" }), l = new Set(cur && cur.value.urls || []);
+        return c.body.montrer ? l.delete(u) : l.add(u), await D.up("cc_settings", { key: "masques", value: { urls: [...l].slice(-200) }, updated_at: now() }, "key"), {};
       },
       "GET site/projects": async () => ({ projects: await siteProjects().catch(() => []) }),
       "POST shop/settings": async (c) => {
@@ -1972,14 +2671,7 @@ S\u2019il vous parvient, les alertes sont pr\xEAtes.` });
           let d = c.data || {}, k = c.target === "vercel" ? d.at && "v" + d.at : d.commit && "g" + d.commit.sha;
           !k || seen[c.project_id + k] || (seen[c.project_id + k] = 1, deploys.push({ project_id: c.project_id, kind: c.target, at: c.target === "vercel" ? d.at : d.commit.at, state: d.state || null, text: c.target === "vercel" ? d.commit : d.commit.message, sha: d.commit && d.commit.sha }));
         }
-        let own = [];
-        try {
-          let g = await fetch("https://api.github.com/repos/senluxe/221.digital-/commits?per_page=15&sha=main", { headers: { "User-Agent": "221-digital-centre", Accept: "application/vnd.github+json" }, signal: AbortSignal.timeout(6e3) });
-          g.ok && (own = (await g.json()).map((x) => ({ sha: x.sha.slice(0, 7), text: x.commit.message.split(`
-`)[0].slice(0, 160), at: x.commit.committer.date })));
-        } catch {
-        }
-        let day = now().slice(0, 10), mail = await Mail.conf(), act = shops.filter((x) => x.status === "active"), V = (ok, l, d) => ({ ok, l, d }), checksSec = [V(diag.tables.every((t) => t.rls && !t.ouverte), "Donn\xE9es ferm\xE9es \xE0 l\u2019acc\xE8s public", `${diag.tables.length} tables prot\xE9g\xE9es`), V(!!a, "Code administrateur hach\xE9", "Chang\xE9 le " + X.when(a.updated_at)), V(!!process.env.VERCEL || null, "Connexion chiffr\xE9e et cookies prot\xE9g\xE9s", process.env.VERCEL ? "HTTPS, cookies inaccessibles aux scripts" : "V\xE9rifiable en ligne seulement"), V(sec.length ? !0 : null, "Cl\xE9s des boutiques chiffr\xE9es", `${sec.length} cl\xE9${sec.length > 1 ? "s" : ""} dans le coffre`), V(act.length ? act.every((x) => x.has_code) : null, "Chaque gestionnaire a son code", act.filter((x) => !x.has_code).length + " sans code"), V(!!mail.vault, "Alertes e-mail connect\xE9es", mail.vault ? "Service connect\xE9" : "Cl\xE9 Resend \xE0 ajouter"), V(bk[0] ? Date.now() - new Date(bk[0].created_at) < 2 * DAYMS : !1, "Sauvegarde r\xE9cente", bk[0] ? X.when(bk[0].created_at) : "Aucune sauvegarde")];
+        let own = await Q.commits(), day = now().slice(0, 10), mail = await Mail.conf(), act = shops.filter((x) => x.status === "active"), V = (ok, l, d) => ({ ok, l, d }), checksSec = [V(diag.tables.every((t) => t.rls && !t.ouverte), "Donn\xE9es ferm\xE9es \xE0 l\u2019acc\xE8s public", `${diag.tables.length} tables prot\xE9g\xE9es`), V(!!a, "Code administrateur hach\xE9", "Chang\xE9 le " + X.when(a.updated_at)), V(!!process.env.VERCEL || null, "Connexion chiffr\xE9e et cookies prot\xE9g\xE9s", process.env.VERCEL ? "HTTPS, cookies inaccessibles aux scripts" : "V\xE9rifiable en ligne seulement"), V(sec.length ? !0 : null, "Cl\xE9s des boutiques chiffr\xE9es", `${sec.length} cl\xE9${sec.length > 1 ? "s" : ""} dans le coffre`), V(act.length ? act.every((x) => x.has_code) : null, "Chaque gestionnaire a son code", act.filter((x) => !x.has_code).length + " sans code"), V(!!mail.vault, "Alertes e-mail connect\xE9es", mail.vault ? "Service connect\xE9" : "Cl\xE9 Resend \xE0 ajouter"), V(bk[0] ? Date.now() - new Date(bk[0].created_at) < 2 * DAYMS : !1, "Sauvegarde r\xE9cente", bk[0] ? X.when(bk[0].created_at) : "Aucune sauvegarde")];
         return { diag, runs, backups: bk, deploys: deploys.sort((x, y) => x.at < y.at ? 1 : -1).slice(0, 60), own, checks: checksSec, errors, config: { env: process.env.VERCEL_ENV || "local", region: process.env.VERCEL_REGION || "", commit: (process.env.VERCEL_GIT_COMMIT_SHA || "").slice(0, 7), branch: process.env.VERCEL_GIT_COMMIT_REF || "", node: process.version, tasks: st.tasks, ref: D.env("SUPABASE_URL").replace(/^https:\/\/|\.supabase\.co.*$/g, "") }, mail: { connected: !!mail.vault, from: mail.from || "", today: em.filter((x) => x.created_at.slice(0, 10) === day && x.status !== "queued").length, month: em.filter((x) => x.status !== "queued").length, failed: em.filter((x) => ["failed", "bounced"].includes(x.status)).length } };
       },
       "POST backup/make": async (c) => {
@@ -2054,6 +2746,7 @@ S\u2019il vous parvient, les alertes sont pr\xEAtes.` });
         return await D.upd("cc_admins", { id: a.id }, { session_hours: days * 24, updated_at: now() }), await D.upd("cc_admin_sessions", { id: c.session.id }, { expires_at: exp.toISOString() }), A.setCookie(c.res, A.C_ADMIN, A.cookies(c.req)[A.C_ADMIN], days * 86400, "Strict"), await c.audit("admin.duree_session", null, { nom: days + " jours" }), { days };
       }
     };
+    Object.assign(admin, Q.routes(A), Ra.routes());
     async function runShops(list, until) {
       for (let i = 0; i < list.length && Date.now() < until; i += 5) await Promise.all(list.slice(i, i + 5).map((s) => H.checkShop(s).catch((e) => D.ins("cc_errors", { source: "sant\xE9", message: String(e.message).slice(0, 200) }))));
     }
@@ -2252,7 +2945,7 @@ S\u2019il vous parvient, les alertes sont pr\xEAtes.` });
           });
         }
       };
-      return await step("messages", () => M.dispatch()), await step("echeances", tick), await step("rappels", rappels), await step("plateforme", async () => (await H.checkPlatform())[0].pct), await step("boutiques", async () => {
+      return await step("messages", () => M.dispatch()), await step("echeances", tick), await step("rappels", async () => await rappels() + await Ra.passer()), await step("plateforme", async () => (await H.checkPlatform())[0].pct), await step("quotas", () => Q.passer(Date.now() + 14e3)), await step("boutiques", async () => {
         let st = await settings(), lim = Date.now() - st.tasks.health_minutes * 6e4 + 6e4, l = (await D.q("cc_shops", "status=in.(active,suspended)&limit=1000")).filter((s) => !Object.values(s.health || {}).some((c) => new Date(c.at) > lim)).sort((x, y) => String((x.health.server || {}).at || "").localeCompare(String((y.health.server || {}).at || "")));
         return await runShops(l, end), l.length;
       }), await step("sauvegarde", () => Bk.daily()), await step("emails", async () => (await Mail.process(20)).sent || 0), await D.upd("cc_runs", { id: run }, { ended_at: now(), ok, detail: out }), out;
@@ -2392,7 +3085,7 @@ var require_essais = __commonJS({
           await t.unsafe(s), await t`insert into public.cc_migrations (name, sha) values (${f}, ${crypto.createHash("sha256").update(s).digest("hex")})`, log("base :", f, "appliqu\xE9");
         }
       }), await sql.unsafe("notify pgrst, 'reload schema'"), await new Promise((r) => setTimeout(r, 2500));
-      let wipe = () => sql.unsafe("truncate public.cc_admins, public.cc_projects, public.cc_messages, public.cc_notifications, public.cc_logins, public.cc_emails, public.cc_recipients, public.cc_runs, public.cc_errors, public.cc_checks, public.cc_incidents, public.cc_maintenance, public.cc_backups, public.cc_notes, public.cc_payments cascade; delete from public.cc_settings where key in ('first','mail','lock','sonde')"), n = 0, last = null, ok = (l, x) => {
+      let wipe = () => sql.unsafe("truncate public.cc_admins, public.cc_projects, public.cc_messages, public.cc_notifications, public.cc_logins, public.cc_emails, public.cc_recipients, public.cc_runs, public.cc_errors, public.cc_checks, public.cc_incidents, public.cc_maintenance, public.cc_backups, public.cc_notes, public.cc_payments cascade; delete from public.cc_settings where key in ('first','mail','lock','sonde','rappels','quotas','masques')").then(() => sql.unsafe("do $x$ begin if to_regclass('public.cc_accounts') is not null then delete from public.cc_accounts where builtin is null or builtin = 'resend'; delete from public.cc_reminders; end if; end $x$")), n = 0, last = null, ok = (l, x) => {
         assert.ok(x, l), n++, log("r\xE9ussi :", l);
       };
       try {
@@ -2473,9 +3166,32 @@ var require_essais = __commonJS({
         await a("pay", { id: x2.id, amount: 1e3, paid_on: day(0), method: "Wave", periods: 1, idem: rid() }), ok("suppression refus\xE9e sans le nom", (await a("shop/delete", { id: x2.id, confirm: "non" })).status === 400), ok("suppression vers la corbeille", (await a("shop/delete", { id: x2.id, confirm: "\xC0 effacer" })).status === 200 && (await a("boot")).shops.length === 1);
         let un = await a("shop/undelete", { id: x2.id });
         ok("restauration compl\xE8te", un.status === 200 && Number(un.shop.paid_total) === 1e3), await a("shop/delete", { id: x2.id, confirm: "\xC0 effacer" }), ok("effacement d\xE9finitif", (await a("shop/purge", { id: x2.id, confirm: "\xC0 effacer" })).status === 200 && (await a("corbeille")).projets.length === 0), ok("le paiement reste dans les comptes", (await a(`payments?from=${day(-1)}&to=${day(0)}`)).payments.some((y) => y.project_name === "\xC0 effacer"));
+        let Q = require_quotas(), Ra = require_rappels();
+        await a("reauth", { code: c3 });
+        for (let [p2, k] of [["neon", "napi_" + "z".repeat(40)], ["supabase", "sbp_" + "a".repeat(40)], ["vercel", "z".repeat(24)], ["github", "github_pat_" + "z".repeat(40)], ["resend", "re_" + "z".repeat(30)]]) {
+          let r = await a("quotas/compte", { provider: p2, label: "Essai", cle: k });
+          log("  " + p2, r.status, r.error || ""), ok("service r\xE9el joint, fausse cl\xE9 refus\xE9e : " + p2, r.status === 400 && /refusée|droit/.test(r.error));
+        }
+        ok("aucune fausse cl\xE9 gard\xE9e", (await sql`select count(*)::int n from public.cc_accounts where builtin is null`)[0].n === 0);
+        let [ba] = await sql`select id from public.cc_accounts where builtin = 'base'`;
+        ok("base mesur\xE9e r\xE9ellement", (await Q.relever(ba.id, !0)).ok);
+        let qu = await a("quotas"), me = qu.ressources.find((x) => x.account_id === ba.id).metrics;
+        log("  mesures", me.map((m) => `${m.l} ${m.used}/${m.limit}`).join(", ")), ok("taille plausible", me[0].used > 5e6 && me[0].used < 5e8 && me[1].used != null), ok("code relu dans le coffre", (await a("shop/code/voir", { id })).code === n1.code);
+        let [cv] = await sql`select count(*)::int n from public.cc_projects p where p::text like ${"%" + n1.code + "%"}`;
+        ok("code absent des tables", cv.n === 0), await a("mail/recipients", { emails: "rappel@exemple.invalid", kinds: ["payment", "note"] }), await a("rappel/reglage", { on: !0, mail: !0, days: [10, 5, 3, 1], heure: 0, objet: "Rappel de renouvellement \u2014 Projet {{projet}}", texte: "\xC9ch\xE9ance {{echeance}}" });
+        let gl = (await a("shop/save", { name: "Glam essai", plan: "Business", period: "year", price_xof: 9e4, next_due: day(5) })).shop;
+        await Ra.projets(), await Ra.projets();
+        let [em] = await sql`select count(*)::int n, max(subject) s from public.cc_emails where dedupe like ${"renouv:" + gl.id + "%"}`;
+        ok("rappel de renouvellement : une seule fois", em.n === 1 && em.s === "Rappel de renouvellement \u2014 Projet Glam essai");
+        let rp = await a("rappel/save", { title: "Essai rappel", start_at: new Date(Date.now() + 2e3).toISOString(), rule: { unit: "month", n: 1 }, project_id: gl.id });
+        await new Promise((r) => setTimeout(r, 2600)), await Promise.all([Ra.perso(), Ra.perso()]);
+        let [rq] = await sql`select active, sent, next_at > now() + interval '27 days' futur from public.cc_reminders where id = ${rp.rappel.id}`;
+        ok("rappel personnalis\xE9 : parti une fois, prochain dans un mois", rq.active && rq.sent === 1 && rq.futur), ok("rappels ferm\xE9s aux boutiques", (await e1("rappels")).status === 401 && (await e1("quotas")).status === 401);
+        let pf = await a("shop/delete", { id: gl.id, confirm: "Glam essai" });
+        await a("shop/purge", { id: gl.id, confirm: "Glam essai" }), ok("fiche effac\xE9e" + (pf.error || ""), pf.status === 200);
         let bo = await a("boot");
         ok("lecture all\xE9g\xE9e", (await a("boot?h=" + bo.h)).same === !0);
-        for (let t of ["cc_projects", "cc_settings", "cc_admins", "cc_emails", "cc_actions", "cc_usage", "cc_images", "cc_notes"]) {
+        for (let t of ["cc_projects", "cc_settings", "cc_admins", "cc_emails", "cc_actions", "cc_usage", "cc_images", "cc_notes", "cc_accounts", "cc_resources", "cc_reminders"]) {
           let r = await fetch(process.env.SUPABASE_URL + "/rest/v1/" + t + "?limit=1", { headers: { apikey: process.env.SUPABASE_ANON_KEY } });
           ok("cl\xE9 publique refus\xE9e : " + t, [401, 403, 404].includes(r.status));
         }
@@ -3017,11 +3733,88 @@ grant usage on all sequences in schema public to service_role;
   }
 });
 
+// supabase/centre/007_quotas_rappels.sql
+var require_quotas_rappels = __commonJS({
+  "supabase/centre/007_quotas_rappels.sql"(exports, module) {
+    module.exports = `-- 221 DIGITAL \u2014 7e \xE9tape : tokens et quotas, rappels programm\xE9s, date de fin et rappels des projets, code consultable chiffr\xE9, logos. Additif : aucune donn\xE9e supprim\xE9e.
+
+-- ---------- comptes des services externes : la cl\xE9 est dans le coffre chiffr\xE9, seule sa fin est visible ----------
+create table public.cc_accounts (
+  id uuid primary key default gen_random_uuid(), provider text not null check (provider in ('supabase','neon','vercel','github','resend','blob','autre')),
+  label text not null check (length(label) between 1 and 80), vault_id uuid, hint text not null default '', builtin text unique check (builtin in ('base','blob','resend')),
+  plan text not null default '', plan_auto boolean not null default true, limits jsonb not null default '{}', active boolean not null default true,
+  renew_on date, amount numeric(12,2), currency text not null default 'USD' check (currency ~ '^[A-Z]{3}$'), note text not null default '' check (length(note) <= 500),
+  status text not null default 'attente' check (status in ('attente','actif','indisponible')), error text not null default '', info jsonb not null default '{}',
+  synced_at timestamptz, tried_at timestamptz, created_at timestamptz not null default now(), updated_at timestamptz not null default now());
+create table public.cc_resources (
+  id uuid primary key default gen_random_uuid(), account_id uuid not null references public.cc_accounts(id) on delete cascade, ext_id text not null, name text not null default '', kind text not null default 'projet' check (kind in ('compte','projet')),
+  status text not null default 'actif' check (status in ('actif','inactif','indisponible')), detail text not null default '', url text not null default '', metrics jsonb not null default '[]', levels jsonb not null default '{}',
+  project_id uuid references public.cc_projects(id) on delete set null, link_manual boolean not null default false, seen_at timestamptz not null default now(), created_at timestamptz not null default now(), unique (account_id, ext_id));
+create index on public.cc_resources (project_id);
+create table public.cc_quota_points (resource_id uuid not null references public.cc_resources(id) on delete cascade, k text not null, jour date not null default current_date, used double precision not null, lim double precision, primary key (resource_id, k, jour));
+create function public.cc_account_gone() returns trigger language plpgsql security definer set search_path = '' as $$ begin if old.vault_id is not null then delete from vault.secrets where id = old.vault_id; end if; return old; end $$;
+create trigger cc_account_gone after delete on public.cc_accounts for each row execute function public.cc_account_gone();
+-- la base de 221 Digital se mesure elle-m\xEAme : taille r\xE9elle et fichiers r\xE9els
+create function public.cc_own_usage() returns jsonb language plpgsql stable security definer set search_path = '' as $$
+declare f bigint; n bigint; begin
+  begin execute 'select coalesce(sum((metadata->>''size'')::bigint), 0), count(*) from storage.objects' into f, n; exception when undefined_table or invalid_schema_name or undefined_column then f := null; n := null; end;
+  return jsonb_build_object('base', pg_database_size(current_database()), 'fichiers', f, 'nombre', n, 'connexions', (select count(*) from pg_stat_activity where datname = current_database())); end $$;
+insert into public.cc_accounts (provider, label, builtin, plan, plan_auto) values ('supabase', 'Base de 221 Digital', 'base', 'free', false), ('blob', 'Fichiers du site 221 Digital', 'blob', 'hobby', false);
+
+-- ---------- rappels personnalis\xE9s ----------
+create table public.cc_reminders (
+  id uuid primary key default gen_random_uuid(), title text not null check (length(title) between 1 and 160), body text not null default '' check (length(body) <= 4000),
+  kind text not null default 'libre' check (kind in ('libre','renouvellement','depense')), project_id uuid references public.cc_projects(id) on delete cascade, account_id uuid references public.cc_accounts(id) on delete cascade, amount text not null default '' check (length(amount) <= 60),
+  start_at timestamptz not null, rule jsonb not null default '{}', end_at timestamptz, next_at timestamptz, last_at timestamptz, sent int not null default 0,
+  active boolean not null default true, by_mail boolean not null default true, emails text[] not null default '{}', created_at timestamptz not null default now(), updated_at timestamptz not null default now());
+create index on public.cc_reminders (next_at) where active and next_at is not null;
+create index on public.cc_reminders (project_id); create index on public.cc_reminders (account_id);
+
+-- ---------- projets ----------
+alter table public.cc_projects add column end_date date, add column reminders jsonb not null default '{}', add column access_vault uuid;
+create function public.cc_project_gone() returns trigger language plpgsql security definer set search_path = '' as $$ begin if old.access_vault is not null then delete from vault.secrets where id = old.access_vault; end if; return old; end $$;
+create trigger cc_project_gone after delete on public.cc_projects for each row execute function public.cc_project_gone();
+-- le code n'est jamais renvoy\xE9 avec la fiche : seule cette fonction, r\xE9serv\xE9e au serveur, le lit
+create function public.cc_code_set(p_project uuid, p_value text) returns void language plpgsql security definer set search_path = '' as $$
+declare o uuid; begin select access_vault into o from public.cc_projects where id = p_project for update; if not found then return; end if;
+  update public.cc_projects set access_vault = public.cc_vault_put(o, 'cc:code:' || p_project, p_value) where id = p_project; end $$;
+create function public.cc_code_get(p_project uuid) returns text language sql stable security definer set search_path = '' as $$ select public.cc_vault_get(access_vault) from public.cc_projects where id = p_project and access_vault is not null $$;
+
+create or replace view public.cc_shops with (security_invoker = true) as
+select p.id, p.slug, p.name, p.owner_name, p.email, p.phone, p.username, (p.access_hash is not null) has_code, p.access_set_at, p.access_status, p.public_key, p.site_url, p.manager_url,
+  p.status, p.status_reason, p.plan, p.price_xof, p.period, p.start_date, p.next_due, p.created_on, p.github_owner, p.github_repo, p.db_kind, p.db_url, p.db_public_key,
+  p.vercel_project, p.vercel_team, p.vercel_url, p.notes, p.settings, p.widget_seen, p.created_at, p.updated_at, p.closed_at,
+  case when p.status in ('closed','archived') then 'resilie' when p.status = 'suspended' then 'suspendu' when p.period = 'free' or p.price_xof = 0 then 'gratuit'
+       when p.next_due < current_date then 'retard' when p.next_due is null or p.next_due <= current_date + 7 or pay.last_paid is null then 'attente' else 'paye' end sub_status,
+  p.next_due - current_date days_left, pay.last_paid, coalesce(pay.total, 0)::bigint paid_total, coalesce(pay.n, 0)::int paid_count,
+  case when p.status in ('active','suspended') and p.period <> 'free' then public.cc_missed(p.next_due, p.period) * p.price_xof::bigint else 0 end late_amount,
+  coalesce(onl.n, 0)::int online, lg.created_at last_login, ls.last_seen,
+  (select coalesce(jsonb_object_agg(k.kind, jsonb_build_object('hint', k.hint, 'updated_at', k.updated_at)), '{}') from public.cc_secrets k where k.project_id = p.id) secrets,
+  (select coalesce(jsonb_object_agg(c.target, jsonb_build_object('status', c.status, 'detail', c.detail, 'latency', c.latency, 'data', c.data, 'at', c.created_at, 'parts', c.parts, 'pct', c.pct)), '{}')
+     from unnest(array['github','database','vercel','domain','server']) t(k) cross join lateral (select * from public.cc_checks where project_id = p.id and target = t.k order by created_at desc limit 1) c) health,
+  (select count(*)::int from public.cc_incidents i where i.project_id = p.id and i.closed_at is null) open_incidents,
+  coalesce(onl.a, 0)::int active_now, ls.left_at, p.end_date, p.reminders, (p.access_vault is not null) code_visible
+from public.cc_projects p
+left join lateral (select max(paid_on) last_paid, sum(amount_xof) total, count(*) n from public.cc_payments where project_id = p.id and status = 'paid') pay on true
+left join lateral (select count(distinct coalesce(parent, id)) n, count(distinct coalesce(parent, id)) filter (where last_active > now() - interval '3 minutes') a from public.cc_client_sessions where project_id = p.id and last_seen > now() - interval '90 seconds' and left_at is null and ended_at is null and revoked_at is null and expires_at > now()) onl on true
+left join lateral (select created_at from public.cc_client_sessions where project_id = p.id and parent is null order by created_at desc limit 1) lg on true
+left join lateral (select last_seen, left_at from public.cc_client_sessions where project_id = p.id order by last_seen desc limit 1) ls on true
+where p.deleted_at is null;
+
+do $$ declare t text; f record; begin
+  foreach t in array array['cc_accounts','cc_resources','cc_quota_points','cc_reminders'] loop execute format('alter table public.%I enable row level security', t); execute format('revoke all on public.%I from anon, authenticated, public', t); execute format('grant select, insert, update, delete on public.%I to service_role', t); end loop;
+  revoke all on public.cc_shops from anon, authenticated, public; grant select on public.cc_shops to service_role;
+  for f in select p.oid::regprocedure sig from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname in ('cc_own_usage','cc_code_set','cc_code_get','cc_account_gone','cc_project_gone') loop
+    execute format('revoke all on function %s from public, anon, authenticated', f.sig); execute format('grant execute on function %s to service_role', f.sig); end loop; end $$;
+`;
+  }
+});
+
 // tests/preproduction/entree.js
 var require_entree = __commonJS({
   "tests/preproduction/entree.js"(exports, module) {
     var { essais } = require_essais();
-    module.exports.lancer = (sql, ref) => essais(sql, [["001_centre.sql", require_centre2()], ["002_alertes_communication.sql", require_alertes_communication()], ["004_connexion_un_code.sql", require_connexion_un_code()], ["005_espace_travail.sql", require_espace_travail()], ["006_perfectionnement.sql", require_perfectionnement()]], ref);
+    module.exports.lancer = (sql, ref) => essais(sql, [["001_centre.sql", require_centre2()], ["002_alertes_communication.sql", require_alertes_communication()], ["004_connexion_un_code.sql", require_connexion_un_code()], ["005_espace_travail.sql", require_espace_travail()], ["006_perfectionnement.sql", require_perfectionnement()], ["007_quotas_rappels.sql", require_quotas_rappels()]], ref);
   }
 });
 export default require_entree();

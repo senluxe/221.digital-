@@ -1,5 +1,4 @@
 'use strict';
-const crypto = require('crypto');
 const auth = require('../lib/auth');
 const C = require('../lib/content');
 const { getJSON, updateJSON, store } = require('../lib/store');
@@ -30,6 +29,9 @@ async function readJson(req, limit = MAX_JSON) {
   try { const j = JSON.parse(b.toString('utf8') || '{}'); if (!j || typeof j !== 'object') throw 0; return j; }
   catch (e) { throw Object.assign(new Error('Corps JSON invalide.'), { status: 400, code: 'bad_json' }); }
 }
+
+/* Les modifications faites ici apparaissent aussi dans l'administration centrale. Un échec de ce suivi ne bloque jamais l'enregistrement. */
+const suivre = (changes) => require('../lib/centre/activite').noter({ source: 'origine', account: 'gestionnaire 221' }, changes).catch(() => {});
 
 /* Protection CSRF : requêtes modifiantes → en-tête personnalisé + origine identique */
 function csrfOk(req) {
@@ -140,8 +142,8 @@ module.exports = async (req, res) => {
       if (route === 'admin/content' && req.method === 'GET') { const { data, rev } = await C.readContent(); return send(res, 200, { ok: true, rev, data, role: sess.role }); }
       if (route === 'admin/content' && req.method === 'PUT') {
         if (!needAdmin()) return; const b = await readJson(req);
-        const r = await C.writeContent(b.data, b.baseRev, who, String(b.label || '').slice(0, 80));
-        return send(res, 200, { ok: true, ...r });
+        const { changes, ...r } = await C.writeContent(b.data, b.baseRev, who, String(b.label || '').slice(0, 80));
+        await suivre(changes); return send(res, 200, { ok: true, ...r });
       }
       if (route === 'admin/media' && req.method === 'POST') {
         if (!needAdmin()) return; const buf = await readBody(req, MAX_IMG);
@@ -159,7 +161,7 @@ module.exports = async (req, res) => {
         await store().del('media/' + id); return send(res, 200, { ok: true });
       }
       if (route === 'admin/versions' && req.method === 'GET') return send(res, 200, { ok: true, versions: await C.listVersions() });
-      if (route === 'admin/versions/restore' && req.method === 'POST') { if (!needAdmin()) return; const b = await readJson(req, 2048); return send(res, 200, { ok: true, ...(await C.restoreVersion(String(b.id || ''), who)) }); }
+      if (route === 'admin/versions/restore' && req.method === 'POST') { if (!needAdmin()) return; const b = await readJson(req, 2048); const { changes, ...r } = await C.restoreVersion(String(b.id || ''), who); await suivre(changes); return send(res, 200, { ok: true, ...r }); }
       if (route === 'admin/versions/create' && req.method === 'POST') { if (!needAdmin()) return; const b = await readJson(req, 2048); return send(res, 200, { ok: true, ...(await C.createBackup(String(b.label || '').slice(0, 100), who)) }); }
       if (route === 'admin/versions/delete' && req.method === 'POST') { if (!needAdmin()) return; const b = await readJson(req, 2048); if (!/^v-\d+-[a-f0-9]{6}$/.test(String(b.id))) return fail(res, 400, 'Identifiant invalide.'); await store().del('history/' + b.id + '.json'); return send(res, 200, { ok: true }); }
       if (route === 'admin/log' && req.method === 'GET') { const l = await getJSON('history/log.json'); return send(res, 200, { ok: true, entries: (l && l.data.entries) || [] }); }
@@ -183,14 +185,7 @@ module.exports = async (req, res) => {
         } catch (err) { return send(res, 200, { ok: true, reachable: false, repo, note: 'GitHub injoignable depuis le serveur.' }); }
       }
       if (route === 'admin/selftest' && req.method === 'POST') {
-        if (!needAdmin()) return; const id = 'selftest/' + crypto.randomBytes(6).toString('hex'); const payload = Buffer.from('221-' + Date.now());
-        const t0 = Date.now(); const w1 = await store().put(id, payload, { contentType: 'text/plain' }); const back = await store().get(id);
-        /* écritures successives avec contrôle de version (c'est ce que fait l'enregistrement du gestionnaire) */
-        let seq = !!back && back.etag === w1.etag, stale = false; let tag = back && back.etag;
-        for (let i = 0; i < 3 && seq; i++) { const w = await store().put(id, Buffer.from('221-v' + i + Date.now()), { ifMatch: tag, contentType: 'text/plain' }); const g = await store().get(id); seq = !!g && g.etag === w.etag; tag = g && g.etag; }
-        try { await store().put(id, Buffer.from('x'), { ifMatch: '"vieux"', contentType: 'text/plain' }); } catch (e) { stale = e.code === 'conflict'; }
-        await store().del(id);
-        return send(res, 200, { ok: true, written: true, readBack: !!back && back.buf.equals(payload), sequentialWrites: seq, staleRefused: stale, ms: Date.now() - t0 });
+        if (!needAdmin()) return; return send(res, 200, { ok: true, ...(await C.autotest()) });
       }
     }
     return fail(res, 404, 'Route inconnue.', 'not_found');

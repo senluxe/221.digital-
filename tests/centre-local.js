@@ -14,9 +14,9 @@ function start(port = 4400) {
     });
   }).listen(port + 1);
   process.env.SUPABASE_URL = `http://localhost:${port + 1}`; process.env.SUPABASE_SECRET_KEY = jwt('service_role'); process.env.CC_SITE = process.env.CC_SITE || 'non'; process.env.LOCAL_STORE_DIR = process.env.LOCAL_STORE_DIR || '/tmp/ccblob';
-  const api = require('../api/centre'), legacy = require('../api/index'); const T = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp' };
+  const api = require('../api/centre'), legacy = require('../api/index'), gestion = require('../api/gestion'); const T = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.woff2': 'font/woff2' };
   const web = http.createServer((q, s) => {
-    const u = new URL(q.url, 'http://x'); if (u.pathname.startsWith('/api/centre')) return api(q, s); if (u.pathname === '/admin') { q.url = '/api/centre?c=page&' + u.search.slice(1); return api(q, s); }
+    const u = new URL(q.url, 'http://x'); if (u.pathname.startsWith('/api/centre')) return api(q, s); if (u.pathname === '/api/gestion') return gestion(q, s); if (u.pathname === '/admin') { q.url = '/api/centre?c=page&' + u.search.slice(1); return api(q, s); }
     if (u.pathname.startsWith('/api/')) { return legacy(q, s); }
     let f = { '/boutique': '/centre/boutique.html', '/connexion': '/centre/boutique.html', '/gestionnaire': '/gestionnaire/index.html', '/gestionnaire/': '/gestionnaire/index.html', '/': '/index.html' }[u.pathname] || u.pathname; f = path.join(root, f);
     if (!f.startsWith(root) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { s.statusCode = 404; return s.end('404'); } s.setHeader('Content-Type', T[path.extname(f)] || 'application/octet-stream'); fs.createReadStream(f).pipe(s);

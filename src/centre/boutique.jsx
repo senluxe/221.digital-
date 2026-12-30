@@ -1,17 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowRight, LogOut, ExternalLink, Send, Check, Menu } from 'lucide-react';
+import { ArrowRight, LogOut, ExternalLink, Send, Check, Menu, Store } from 'lucide-react';
 import { api, wire, Btn, Input, Panel, Tag, SubTag, fcfa, dt, ago, PERIOD } from './ui.jsx';
+import { Entree, Code, Champ } from './entree.jsx';
 import { CSS, rendre } from './rendu.js';
 const KIND = { info: ['Information', 'info'], payment: ['Paiement', 'warn'], alert: ['Alerte', 'bad'], maintenance: ['Maintenance', 'warn'], news: ['Nouveauté', 'ok'] };
 function Login({ done }) {
-  const [f, set] = useState({ shop: '', code: '' }), [err, setErr] = useState(''), [b, setB] = useState(''); const go = async (e) => { e.preventDefault(); setErr(''); setB('Vérification…'); try { const r = await api('c/login', f); setB(`Ouverture de ${r.shop}…`); await done(); } catch (x) { setErr(x.message); setB(''); } };
-  return <div className="gate"><div className="gate-art"><a href="/" aria-label="Retour au site 221 Digital"><img className="logo" src="/centre/logo.webp" alt="221 Digital" /></a><div><h1>Retrouvez votre boutique.</h1><p>Entrez le nom de votre boutique et votre code. Votre gestionnaire s’ouvre ici même.</p></div><small>Votre code est personnel. 221 Digital ne vous le demandera jamais par message.</small></div>
-    <form onSubmit={go}><h2>Se connecter</h2><Input label="Nom de la boutique" value={f.shop} on={(v) => set({ ...f, shop: v })} autoComplete="username" required autoFocus /><Input label="Code d’accès" type="password" value={f.code} on={(v) => set({ ...f, code: v })} autoComplete="current-password" required />{err && <div className="note-box bad" role="alert">{err}</div>}<button className="btn main" disabled={!!b}>{b || 'Ouvrir mon gestionnaire'}{!b && <ArrowRight size={17} />}</button><a className="gate-back" href="/">Retour au site</a></form></div>;
+  const [f, set] = useState({ shop: '', code: '' }), [err, setErr] = useState(''), [etat, setE] = useState(''), [nom, setNom] = useState(''), s = (k) => (v) => { setErr(''); set((x) => ({ ...x, [k]: v })); };
+  const go = async () => { setErr(''); setE('attente'); try { const r = await api('c/login', f); setNom(r.shop); setE('ok'); setTimeout(done, 480); } catch (x) { setErr(x.message); setE(''); } };
+  return <Entree titre="Retrouvez votre boutique" texte="Entrez le nom de votre boutique et votre code. Votre gestionnaire s’ouvre ici même." err={err} etat={etat} action="Ouvrir mon gestionnaire" actionEtat={etat === 'ok' ? `Ouverture de ${nom}…` : ''} envoyer={go} lien="/" pied={<>Votre code est personnel : 221 Digital ne vous le demandera jamais par message. Pour vous aider, 221 Digital enregistre les connexions et les modifications faites dans votre gestionnaire. <a href="/">Retour au site</a></>}><Champ label="Nom de la boutique" icon={Store} value={f.shop} on={s('shop')} autoComplete="username" autoCapitalize="none" spellCheck={false} auto /><Code label="Code d’accès" value={f.code} on={s('code')} /></Entree>;
 }
+/* Présence dans l'espace 221 Digital : active seulement si la personne agit vraiment */
+function usePresence(on) { useEffect(() => { if (!on) return; let t = Date.now(); const vu = () => { t = Date.now(); }, E = ['pointerdown', 'keydown', 'scroll', 'touchstart']; E.forEach((e) => addEventListener(e, vu, { passive: true, capture: true })); const f = () => document.visibilityState === 'visible' && api('c/beat', { active: Date.now() - t < 60000 }).catch(() => {}), i = setInterval(f, 30000); return () => { clearInterval(i); E.forEach((e) => removeEventListener(e, vu, { capture: true })); }; }, [on]); }
 /* Le vrai gestionnaire du client, en plein écran : aucune barre ni information de 221 Digital autour */
 function Embedded({ d, re, out, space }) {
   const [g, setG] = useState(null), [err, setErr] = useState(''), [mod, setMod] = useState(false), [late, setLate] = useState(false), [pan, setPan] = useState(false), fr = useRef(), lay = useRef(), org = useRef('');
+  usePresence(late && !mod);
   const quit = async () => { await api('c/logout', {}).catch(() => {}); out(); };
   useEffect(() => { document.title = d.shop.name; api('c/open', {}).then((r) => { org.current = r.origin; setG(r); }).catch((e) => setErr(e.message)); const h = (e) => { if (e.origin !== org.current || !fr.current || e.source !== fr.current.contentWindow || !e.data || e.data.source !== '221') return; if (e.data.type === 'present') setMod(true); if (e.data.type === 'sortie') quit(); }; addEventListener('message', h); const t = setTimeout(() => setLate(true), 5000); return () => { removeEventListener('message', h); clearTimeout(t); document.title = 'Connexion — 221 Digital'; }; }, []);
   // sans module dans le gestionnaire, 221 Digital affiche lui-même les messages par-dessus
@@ -23,6 +27,7 @@ function Embedded({ d, re, out, space }) {
   return <div className="emb"><iframe ref={fr} src={g.next} title={`Gestionnaire de ${d.shop.name}`} allow="clipboard-read; clipboard-write; fullscreen; camera; geolocation" /><div ref={lay} className="emb-l" style={{ pointerEvents: m && (lock || (m.design || {}).position === 'plein') ? 'auto' : 'none' }} />{late && !mod && !m && <div className="emb-b">{pan && <div className="emb-p"><b>{d.shop.name}</b><button type="button" onClick={space}>Abonnement et messages</button><button type="button" onClick={quit}>Se déconnecter</button></div>}<button type="button" className="emb-o" aria-expanded={pan} aria-label="Menu de connexion" onClick={() => setPan(!pan)}><Menu size={19} /></button></div>}</div>;
 }
 function Space({ d, re, out, manage }) {
+  usePresence(true);
   const s = d.shop, [f, set] = useState({ subject: '', body: '' }), [m, setM] = useState(''); useEffect(() => { const n = d.messages.filter((x) => !x.seen).map((x) => x.id); if (n.length) api('c/ack', { ids: n }).catch(() => {}); }, [d.messages.map((x) => x.id).join()]);
   const T = (fn) => async () => { setM(''); try { await fn(); } catch (e) { setM(e.message); } };
   return <div className="page" style={{ maxWidth: 980 }}><div className="head"><div><h1>{s.name}</h1><p>Votre espace 221 Digital</p></div><div className="row">{s.site_url && <a className="btn" href={s.site_url} target="_blank" rel="noopener noreferrer"><ExternalLink size={16} />Mon site</a>}{s.has_manager && <Btn kind="main" icon={ArrowRight} onClick={manage}>Ouvrir mon gestionnaire</Btn>}<Btn icon={LogOut} aria-label="Se déconnecter" onClick={T(async () => { await api('c/logout', {}); out(); })} /></div></div>{m && <div className="note-box warn" role="alert" style={{ marginBottom: 16 }}>{m}</div>}

@@ -1,0 +1,206 @@
+{
+ "version": 1,
+ "speed": 5,
+ "hero": "@projets-hero",
+ "logos": [
+  {
+   "id": "logo-jawliner",
+   "name": "Jawliner Sénégal",
+   "src": "@logo-jawliner",
+   "wide": false
+  },
+  {
+   "id": "logo-senluxe",
+   "name": "SEN LUXE",
+   "src": "@logo-senluxe",
+   "wide": true
+  },
+  {
+   "id": "logo-bgd",
+   "name": "Bijouterie La Galerie D'or",
+   "src": "@logo-bgd",
+   "wide": false
+  },
+  {
+   "id": "logo-macstore",
+   "name": "MAC STORE",
+   "src": "@logo-macstore",
+   "wide": false
+  },
+  {
+   "id": "logo-221luxury",
+   "name": "221 Luxury",
+   "src": "@logo-221luxury",
+   "wide": false
+  },
+  {
+   "id": "logo-teranga",
+   "name": "Teranga Resto",
+   "src": "@logo-teranga",
+   "wide": true
+  },
+  {
+   "id": "logo-diwaan",
+   "name": "DIWAAN 221",
+   "src": "@logo-diwaan",
+   "wide": true
+  },
+  {
+   "id": "logo-mays",
+   "name": "MAY'S COLLECTION",
+   "src": "@logo-mayscollection-gold",
+   "wide": true
+  }
+ ],
+ "projects": [
+  {
+   "id": "p-jawliner",
+   "pos": 1,
+   "title": "Jawliner Sénégal",
+   "url": "https://www.jawlinersenegal.com/",
+   "img": "@projet-jawliner",
+   "w": 1200,
+   "h": 555,
+   "desc": "Exerciseur facial premium : landing page moderne pensée pour la conversion et la mise en valeur du produit."
+  },
+  {
+   "id": "p-senluxe",
+   "pos": 2,
+   "title": "SEN LUXE",
+   "url": "https://www.senluxe221.com/",
+   "img": "@projet-senluxe",
+   "w": 1200,
+   "h": 557,
+   "desc": "Bijoux et accessoires de luxe : expérience e-commerce élégante, inspirée des grandes maisons internationales."
+  },
+  {
+   "id": "p-galeriedor",
+   "pos": 3,
+   "title": "La Galerie d'Or",
+   "url": "https://lagaleriedor.com/",
+   "img": "@projet-galeriedor",
+   "w": 1200,
+   "h": 555,
+   "desc": "Bijouterie en argent et pièces d'exception : catalogue en ligne clair, rapide et orienté vente."
+  },
+  {
+   "id": "p-macstore",
+   "pos": 4,
+   "title": "MAC STORE",
+   "url": "https://macstore221.com/",
+   "img": "@projet-macstore",
+   "w": 1200,
+   "h": 560,
+   "desc": "Boutique en ligne de lunettes premium : verres photochromiques, antireflet et grandes marques, avec livraison rapide au Sénégal."
+  }
+ ],
+ "clients": [
+  {
+   "id": "c-jawliner",
+   "name": "JAWLINER SÉNÉGAL",
+   "sub": "Pape Ibrahima Diop · Fondateur",
+   "desc": "",
+   "logo": "@logo-jawliner",
+   "black": false,
+   "alt": "Logo Jawliner Sénégal"
+  },
+  {
+   "id": "c-bgd",
+   "name": "BIJOUTERIE LA GALERIE D'OR (BGD)",
+   "sub": "Fara Thiam · Fondateur",
+   "desc": "",
+   "logo": "@logo-bgd",
+   "black": false,
+   "alt": "Logo Bijouterie La Galerie D'or"
+  },
+  {
+   "id": "c-221luxury",
+   "name": "221 LUXURY",
+   "sub": "Mamadou Diop · Fondateur",
+   "desc": "",
+   "logo": "@logo-221luxury",
+   "black": false,
+   "alt": "Logo 221 Luxury"
+  },
+  {
+   "id": "c-macstore",
+   "name": "MAC STORE",
+   "sub": "Macodou Diop · Fondateur",
+   "desc": "",
+   "logo": "@logo-macstore",
+   "black": false,
+   "alt": "Logo MAC STORE"
+  },
+  {
+   "id": "c-teranga",
+   "name": "TERANGA RESTO",
+   "sub": "Pape Ibrahima Diop · Fondateur",
+   "desc": "",
+   "logo": "@logo-teranga",
+   "black": false,
+   "alt": "Logo Teranga Resto"
+  },
+  {
+   "id": "c-diwaan",
+   "name": "DIWAAN 221",
+   "sub": "Medoune Diop · Fondateur",
+   "desc": "",
+   "logo": "@logo-diwaan",
+   "black": false,
+   "alt": "Logo DIWAAN 221"
+  },
+  {
+   "id": "c-mayscollection",
+   "name": "MAY'S COLLECTION",
+   "sub": "Maimouna Diop · Fondatrice",
+   "desc": "",
+   "logo": "@logo-mayscollection",
+   "black": true,
+   "alt": "Logo MAY'S COLLECTION"
+  }
+ ],
+ "reviews": [
+  {
+   "id": "r-1",
+   "clientId": "c-jawliner",
+   "text": "Nous voulions une page capable de présenter notre exerciseur facial de façon claire et convaincante. 221 Digital a structuré chaque section autour du produit et du parcours d'achat : nos clients comprennent l'offre en quelques secondes et commandent plus facilement.",
+   "rating": 5
+  },
+  {
+   "id": "r-2",
+   "clientId": "c-bgd",
+   "text": "Pour une bijouterie, l'image est essentielle. L'équipe a imaginé un catalogue élégant qui sublime nos bagues, colliers et parures, tout en restant simple à parcourir sur téléphone. Le rendu reflète fidèlement le soin que nous apportons à chaque pièce.",
+   "rating": 5
+  },
+  {
+   "id": "r-3",
+   "clientId": "c-221luxury",
+   "text": "Nous cherchions une présence en ligne à la hauteur de notre positionnement haut de gamme. 221 Digital a parfaitement saisi nos codes : sobriété, finitions soignées et navigation fluide. Un accompagnement attentif, du premier échange jusqu'à la mise en ligne.",
+   "rating": 5
+  },
+  {
+   "id": "r-4",
+   "clientId": "c-macstore",
+   "text": "Avec de nombreuses références de lunettes, nous avions besoin d'une boutique lisible et rassurante. Nos clients trouvent rapidement le bon modèle et commandent en quelques clics, avec paiement à la réception. Une équipe réactive et de très bon conseil.",
+   "rating": 5
+  },
+  {
+   "id": "r-5",
+   "clientId": "c-teranga",
+   "text": "Nous souhaitions que nos clients découvrent notre carte et nous contactent sans effort. 221 Digital a créé un univers chaleureux, fidèle à l'esprit de la teranga, et pratique pour passer commande. Le résultat donne vraiment envie de passer à table.",
+   "rating": 5
+  },
+  {
+   "id": "r-6",
+   "clientId": "c-diwaan",
+   "text": "Notre offre couvre la mode, les parfums, la tech et l'import-export : il fallait une plateforme claire et bien organisée. L'équipe a conçu une boutique structurée par univers, simple à gérer au quotidien et rassurante pour nos acheteurs. Un vrai partenaire de croissance.",
+   "rating": 5
+  },
+  {
+   "id": "r-7",
+   "clientId": "c-mayscollection",
+   "text": "Je voulais une boutique qui reflète l'élégance et la pudeur de nos collections. 221 Digital a créé un univers raffiné où nos abayas et nos parfums sont mis en valeur avec délicatesse. Leur sens du détail a fait toute la différence.",
+   "rating": 5
+  }
+ ]
+}

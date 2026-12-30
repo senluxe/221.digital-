@@ -1,8 +1,13 @@
 'use strict';
-/* Construit l'administration centrale et l'espace boutique dans centre/assets. */
-const { buildSync } = require('esbuild'), fs = require('fs');
-fs.rmSync('centre/assets', { recursive: true, force: true });
-buildSync({ entryPoints: ['src/centre/app.jsx', 'src/centre/boutique.jsx'], bundle: true, splitting: true, minify: true, format: 'esm', target: ['es2022'], outdir: 'centre/assets', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' }, legalComments: 'none' });
+/* Construit l'administration centrale et l'espace boutique dans centre/assets.
+   Chaque fichier porte l'empreinte de son contenu : le navigateur le garde un an et ne télécharge que ce qui a changé. */
+const { buildSync, transformSync } = require('esbuild'), fs = require('fs'), crypto = require('crypto');
+const A = 'centre/assets/'; fs.rmSync('centre/assets', { recursive: true, force: true }); fs.mkdirSync('centre/assets', { recursive: true });
+const r = buildSync({ entryPoints: ['src/centre/app.jsx', 'src/centre/boutique.jsx'], entryNames: '[name]-[hash]', chunkNames: 'c-[hash]', bundle: true, splitting: true, minify: true, metafile: true, format: 'esm', target: ['es2022'], outdir: 'centre/assets', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' }, legalComments: 'none' });
+const css = transformSync(fs.readFileSync('src/centre/centre.css', 'utf8'), { loader: 'css', minify: true }).code, cssName = 'centre-' + crypto.createHash('sha256').update(css).digest('hex').slice(0, 8) + '.css'; fs.writeFileSync(A + cssName, css);
+const out = {}; for (const [f, o] of Object.entries(r.metafile.outputs)) if (o.entryPoint && /src\/centre\/(app|boutique)\.jsx$/.test(o.entryPoint)) out[/(app|boutique)\.jsx$/.exec(o.entryPoint)[1]] = { js: '/' + f, avec: o.imports.filter((i) => i.kind === 'import-statement').map((i) => '/' + i.path) };
+const tete = (k, titre) => `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><meta name="theme-color" content="#070B18"><title>${titre}</title><link rel="icon" href="/favicon.ico"><link rel="preload" as="font" type="font/woff2" href="/centre/police/inter.woff2" crossorigin><link rel="preload" as="font" type="font/woff2" href="/centre/police/space-grotesk.woff2" crossorigin><link rel="stylesheet" href="/${A}${cssName}">${out[k].avec.map((f) => `<link rel="modulepreload" href="${f}">`).join('')}</head><body><div id="app"></div><script type="module" src="${out[k].js}"></script></body></html>\n`;
+fs.writeFileSync('centre/boutique.html', tete('boutique', 'Connexion — 221 Digital'));
+fs.writeFileSync('lib/centre/page.js', `'use strict';\n/* Page de l'administration, servie par le serveur. Écrite par scripts/build-centre.js : ne pas modifier à la main. */\nmodule.exports.HTML = ${JSON.stringify(tete('app', 'Administration centrale — 221 Digital'))};\nmodule.exports.CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: https:; connect-src 'self' https://*.supabase.co; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";\n`);
 buildSync({ entryPoints: ['src/centre/module.js'], bundle: true, minify: true, format: 'iife', target: ['es2020', 'chrome105', 'safari16'], outfile: 'centre/221.js', legalComments: 'none' });
-fs.copyFileSync('src/centre/centre.css', 'centre/assets/centre.css');
-for (const f of fs.readdirSync('centre/assets')) console.log(f, Math.round(fs.statSync('centre/assets/' + f).size / 1024) + ' Ko');
+for (const f of fs.readdirSync('centre/assets')) console.log(f, Math.round(fs.statSync(A + f).size / 1024) + ' Ko');

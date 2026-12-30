@@ -14,6 +14,10 @@ const el = (t, c, x) => { const n = document.createElement(t); if (c) n.classNam
 const lum = (h) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((v) => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
 const HEX = /^#[0-9a-f]{6}$/i, FONT = { moderne: 'Inter,system-ui,sans-serif', titre: '"Space Grotesk",Inter,system-ui,sans-serif', classique: 'Georgia,"Times New Roman",serif' };
 const lien = (u, base) => /^\/api\/centre\?c=image&id=[0-9a-f-]{36}$/.test(u) ? base + u : /^https:\/\//.test(u) ? u : '';
+/* Une annonce s'affiche dans le panneau du petit logo : même contenu et mêmes couleurs, taille de carte */
+export const enCarte = (m) => ({ ...m, design: { ...(m.design || {}), format: 'compact', position: 'droite', radius: Math.min(16, Number((m.design || {}).radius ?? 14)) } });
+export const CSSP = '.z.pz{position:relative;inset:auto;container-type:inline-size;pointer-events:auto}.z.pz .k{max-width:none;max-height:none;box-shadow:inset 0 0 0 1px rgba(14,21,38,.1);animation:none}';
+export function carte(m, o) { const c = rendre(enCarte({ ...m, lock: 'none' }), o), z = document.createElement('div'); z.className = 'z pz'; z.append(c.card); return { node: z, stop: c.stop }; }
 /* m : message ; o : { base, close, read, error }. Renvoie { node, stop } */
 export function rendre(m, o) {
   const d = { format: 'standard', position: 'centre', bg: '#FFFFFF', bg2: '', fg: '#0E1526', accent: '#2F6BFF', radius: 16, align: 'left', logo: '', image: '', art: '', place: 'haut', voile: 55, police: 'moderne', bord: '', ruban: '', titre: '', cd: 'blocs', bouton: null, ...(m.design || {}) }; for (const k of ['bg', 'fg', 'accent']) if (!HEX.test(d[k])) d[k] = { bg: '#FFFFFF', fg: '#0E1526', accent: '#2F6BFF' }[k];

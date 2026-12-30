@@ -18,3 +18,11 @@
 - Fichiers publics : `scripts/build-centre.js` copie dans `public/` les seuls fichiers mis en ligne. Le code du serveur, le SQL et les sources n'y sont pas. Le gestionnaire d'origine est servi par `api/index.js` (`r=g/…`) et seulement à une session ouverte.
 - Logo de la marque : `/api/marque/sombre`, `/api/marque/clair` et `/api/marque/symbole`. L'image vient des réglages du site, sinon des fichiers livrés.
 - Fichiers de l'interface : `centre/assets` est construit au déploiement, avec un nom différent à chaque changement. `centre/origine` et `centre/police` contiennent les images et polices sorties des pages.
+
+## Étape 8 : domaines, journée en cours, identifiants des clients
+
+- `008_domaines_projets.sql` : `cc_registrars` (Hostinger et Vercel d'office), `cc_domains`, colonnes `hosting`, `login_name`, `login_key`, `access_mode`, `access_locked`, `access_temp`, `facts` des projets, fonction `cc_jour`. Retour arrière : `008_annuler.sql`.
+- Supprimer un domaine retire seulement sa fiche : le serveur n'a aucun accès en écriture chez un fournisseur.
+- Le registre public (RDAP) est lu à l'ajout, sur demande, puis chaque semaine. Un écart est montré, la date déclarée n'est jamais remplacée d'office.
+- Codes des clients : chiffres seulement. `access_mode` vaut `centre` (code créé ici), `existant` (la boutique avait déjà son code : il est enregistré tel quel, jamais remplacé) ou `interne`. Un projet `centre` sans code reçoit un code provisoire de la tâche régulière.
+- Commandes, ventes et inscriptions : lues dans la base de chaque boutique, en lecture seule, avec la clé du coffre et les tables choisies dans `settings.commerce`.

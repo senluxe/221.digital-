@@ -22,6 +22,7 @@
 ## Étape 8 : domaines, journée en cours, identifiants des clients
 
 - `008_domaines_projets.sql` : `cc_registrars` (Hostinger et Vercel d'office), `cc_domains`, colonnes `hosting`, `login_name`, `login_key`, `access_mode`, `access_locked`, `access_temp`, `facts` des projets, fonction `cc_jour`. Retour arrière : `008_annuler.sql`.
+- `009_passerelle.sql` : `cc_passages`, billets d'ouverture à usage unique (90 secondes) des vrais gestionnaires. La correspondance boutique → gestionnaire est dans `cc_projects.settings.porte` (`type`, `host`) ; `host` doit être un domaine du projet Vercel, en `…-gestion.vercel.app` ou `….gestion.221.digital`. Retour arrière : `009_annuler.sql`.
 - Supprimer un domaine retire seulement sa fiche : le serveur n'a aucun accès en écriture chez un fournisseur.
 - Le registre public (RDAP) est lu à l'ajout, sur demande, puis chaque semaine. Un écart est montré, la date déclarée n'est jamais remplacée d'office.
 - Codes des clients : chiffres seulement. `access_mode` vaut `centre` (code créé ici), `existant` (la boutique avait déjà son code : il est enregistré tel quel, jamais remplacé) ou `interne`. Un projet `centre` sans code reçoit un code provisoire de la tâche régulière.

@@ -5,6 +5,16 @@
   "trailingSlash": false,
   "rewrites": [
     {
+      "source": "/:p221(.*)",
+      "has": [
+        {
+          "type": "host",
+          "value": "(?:[a-z0-9-]+-gestion\\.vercel\\.app|[a-z0-9-]+\\.gestion\\.221\\.digital)"
+        }
+      ],
+      "destination": "/api/passerelle?p221=:p221"
+    },
+    {
       "source": "/admin",
       "destination": "/api/centre?c=page"
     },
@@ -185,6 +195,36 @@
       "regions": [
         "dub1"
       ]
+    },
+    "api/passerelle.js": {
+      "maxDuration": 60,
+      "regions": [
+        "dub1"
+      ]
     }
-  }
+  },
+  "redirects": [
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "(?:[a-z0-9-]+-gestion\\.vercel\\.app|[a-z0-9-]+\\.gestion\\.221\\.digital)"
+        }
+      ],
+      "destination": "/_b/",
+      "permanent": false
+    },
+    {
+      "source": "/index.html",
+      "has": [
+        {
+          "type": "host",
+          "value": "(?:[a-z0-9-]+-gestion\\.vercel\\.app|[a-z0-9-]+\\.gestion\\.221\\.digital)"
+        }
+      ],
+      "destination": "/_b/index.html",
+      "permanent": false
+    }
+  ]
 }

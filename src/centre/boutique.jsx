@@ -5,10 +5,11 @@ import { api, wire, Btn, Input, Panel, Tag, SubTag, fcfa, dt, ago, PERIOD } from
 import { Entree, Code, Champ } from './entree.jsx';
 import { CSS, rendre } from './rendu.js';
 const KIND = { info: ['Information', 'info'], payment: ['Paiement', 'warn'], alert: ['Alerte', 'bad'], maintenance: ['Maintenance', 'warn'], news: ['Nouveauté', 'ok'] };
-function Login({ done }) {
-  const [f, set] = useState({ shop: '', code: '' }), [err, setErr] = useState(''), [etat, setE] = useState(''), [nom, setNom] = useState(''), s = (k) => (v) => { setErr(''); set((x) => ({ ...x, [k]: v })); };
-  const go = async () => { setErr(''); setE('attente'); try { const r = await api('c/login', f); setNom(r.shop); setE('ok'); setTimeout(done, 480); } catch (x) { setErr(x.message); setE(''); } };
-  return <Entree titre="Retrouvez votre boutique" texte="Entrez votre nom d’utilisateur et votre code. Votre gestionnaire s’ouvre ici même." err={err} etat={etat} action="Ouvrir mon gestionnaire" actionEtat={etat === 'ok' ? `Ouverture de ${nom}…` : ''} envoyer={go} lien="/" pied={<>Votre code est personnel : 221 Digital ne vous le demandera jamais par message. Pour vous aider, 221 Digital enregistre les connexions et les modifications faites dans votre gestionnaire. <a href="/">Retour au site</a></>}><Champ label="Nom d’utilisateur" icon={Store} value={f.shop} on={s('shop')} autoComplete="username" autoCapitalize="none" spellCheck={false} auto /><Code label="Code d’accès" value={f.code} on={s('code')} /></Entree>;
+const REVIENT = /[?&](r|sortie)=1/.test(location.search);
+function Login({ done, nomConnu }) {
+  const [f, set] = useState({ shop: nomConnu || '', code: '' }), [err, setErr] = useState(''), [etat, setE] = useState(''), [nom, setNom] = useState(''), s = (k) => (v) => { setErr(''); set((x) => ({ ...x, [k]: v })); };
+  const go = async () => { setErr(''); setE('attente'); try { const r = await api('c/login', f); setNom(r.shop); setE('ok'); if (r.next) return location.assign(r.next); setTimeout(done, 480); } catch (x) { setErr(x.message); setE(''); } };
+  return <Entree titre="Accéder à mon gestionnaire" texte="Entrez le nom de votre boutique et votre code. Votre gestionnaire s’ouvre aussitôt." err={err} etat={etat} action="Connexion" actionEtat={etat === 'ok' ? `Ouverture de ${nom}…` : ''} envoyer={go} lien="/" pied={<>Votre code est personnel : 221 Digital ne vous le demandera jamais par message. Pour vous aider, 221 Digital enregistre les connexions et les modifications faites dans votre gestionnaire. <a href="/">Retour au site</a></>}><Champ label="Nom de la boutique" icon={Store} value={f.shop} on={s('shop')} autoComplete="username" autoCapitalize="words" spellCheck={false} auto={!nomConnu} /><Code label="Code d’accès" value={f.code} on={s('code')} auto={!!nomConnu} /></Entree>;
 }
 /* Présence dans l'espace 221 Digital : active seulement si la personne agit vraiment */
 function usePresence(on) { useEffect(() => { if (!on) return; let t = Date.now(); const vu = () => { t = Date.now(); }, E = ['pointerdown', 'keydown', 'scroll', 'touchstart']; E.forEach((e) => addEventListener(e, vu, { passive: true, capture: true })); const f = () => document.visibilityState === 'visible' && api('c/beat', { active: Date.now() - t < 60000 }).catch(() => {}), i = setInterval(f, 30000); return () => { clearInterval(i); E.forEach((e) => removeEventListener(e, vu, { capture: true })); }; }, [on]); }
@@ -39,7 +40,7 @@ function Space({ d, re, out, manage }) {
 function Root() {
   const [d, set] = useState(null), [st, setSt] = useState('wait'), [v, setV] = useState(''); const load = async () => { try { set(await api('c/me')); setSt('in'); } catch (e) { setSt((x) => e.code === 'auth' || e.code === 'closed' || x === 'wait' ? 'out' : x); } }, out = () => { setV(''); set(null); setSt('out'); };
   useEffect(() => { wire(null, out); load(); const t = setInterval(() => document.visibilityState === 'visible' && document.querySelector('.page,.emb') && load(), 30000); return () => clearInterval(t); }, []);
-  if (st === 'wait') return null; if (st === 'out' || !d) return <Login done={load} />; const space = v ? v === 'space' : d.space;
-  return space ? <Space d={d} re={load} out={out} manage={() => setV('mgr')} /> : <Embedded d={d} re={load} out={out} space={() => setV('space')} />;
+  if (st === 'wait') return null; if (st === 'out' || !d) return <Login done={load} />; const direct = d.reprendre && !d.space && !v; if (direct && REVIENT) return <Login done={load} nomConnu={d.shop.name} />; if (direct) { location.replace(d.reprendre); return null; } const space = v ? v === 'space' : d.space;
+  return space ? <Space d={d} re={load} out={out} manage={() => d.reprendre ? location.assign(d.reprendre) : setV('mgr')} /> : <Embedded d={d} re={load} out={out} space={() => setV('space')} />;
 }
 createRoot(document.getElementById('app')).render(<Root />);

@@ -143,9 +143,9 @@ var require_auth = __commonJS({
 var require_alerts = __commonJS({
   "lib/centre/alerts.js"(exports, module) {
     "use strict";
-    var D = require_db(), COMP = { github: "D\xE9p\xF4t de code", database: "Base de donn\xE9es", vercel: "H\xE9bergement", domain: "Domaine et certificat", server: "Serveur et application" }, KINDS = { incident: "Probl\xE8mes techniques", deploy: "\xC9checs de d\xE9ploiement", connection: "Connexions aux infrastructures", resolved: "Probl\xE8mes r\xE9solus", payment: "\xC9ch\xE9ances et retards de paiement", request: "Demandes des clients", security: "Alertes de s\xE9curit\xE9" }, when = (d) => new Date(d || Date.now()).toLocaleString("fr-FR", { timeZone: "Africa/Dakar", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }), kindOf = (target, part) => target === "vercel" && part === "deploiement" ? "deploy" : ["acces", "projet", "api", "connexion"].includes(part) ? "connection" : "incident";
+    var D = require_db(), COMP = { github: "D\xE9p\xF4t de code", database: "Base de donn\xE9es", vercel: "H\xE9bergement", domain: "Domaine et certificat", server: "Serveur et application" }, KINDS = { incident: "Probl\xE8mes techniques", deploy: "\xC9checs de d\xE9ploiement", connection: "Connexions aux infrastructures", resolved: "Probl\xE8mes r\xE9solus", payment: "\xC9ch\xE9ances et retards de paiement", request: "Demandes des clients", security: "Alertes de s\xE9curit\xE9", note: "Rappels de vos notes" }, when = (d) => new Date(d || Date.now()).toLocaleString("fr-FR", { timeZone: "Africa/Dakar", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }), kindOf = (target, part) => target === "vercel" && part === "deploiement" ? "deploy" : ["acces", "projet", "api", "connexion"].includes(part) ? "connection" : "incident";
     async function mail({ kind, severity, subject, body, dedupe, incident_id }) {
-      let rows = (await D.q("cc_recipients", "active=is.true&select=email,kinds")).filter((t) => severity === "critical" || t.kinds.includes(kind)).map((t) => ({ recipient: t.email, kind, severity, subject, body, incident_id: incident_id || null, dedupe: dedupe + ":" + t.email }));
+      let rows = (await D.q("cc_recipients", "active=is.true&select=email,kinds,critical")).filter((t) => severity === "critical" && t.critical || t.kinds.includes(kind)).map((t) => ({ recipient: t.email, kind, severity, subject, body, incident_id: incident_id || null, dedupe: dedupe + ":" + t.email }));
       return rows.length && await D.ins("cc_emails", rows, "dedupe"), rows.length;
     }
     var link = async (shop) => {
@@ -480,11 +480,90 @@ var require_health = __commonJS({
   }
 });
 
+// lib/centre/rythme.js
+var require_rythme = __commonJS({
+  "lib/centre/rythme.js"(exports, module) {
+    "use strict";
+    var J = ["", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"], fmt = {};
+    function local(ms, tz) {
+      let f = fmt[tz] || (fmt[tz] = new Intl.DateTimeFormat("en-CA", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })), p = Object.fromEntries(f.formatToParts(new Date(ms)).map((x) => [x.type, x.value])), date = `${p.year}-${p.month}-${p.day}`;
+      return { date, min: Number(p.hour) * 60 + Number(p.minute), dow: ((/* @__PURE__ */ new Date(date + "T12:00:00Z")).getUTCDay() + 6) % 7 + 1 };
+    }
+    function versUTC(s, tz) {
+      if (!s) return null;
+      let want = Date.parse(s.slice(0, 16) + ":00Z");
+      if (isNaN(want)) return null;
+      let t = want;
+      for (let i = 0; i < 3; i++) {
+        let l = local(t, tz), got = Date.parse(l.date + "T00:00:00Z") + l.min * 6e4;
+        if (got === want) break;
+        t += want - got;
+      }
+      return new Date(t).toISOString();
+    }
+    function versLocal(iso, tz) {
+      if (!iso) return "";
+      let l = local(new Date(iso).getTime(), tz);
+      return `${l.date}T${String(Math.floor(l.min / 60)).padStart(2, "0")}:${String(l.min % 60).padStart(2, "0")}`;
+    }
+    var mins = (h) => {
+      let [a, b] = String(h || "").split(":").map(Number);
+      return a * 60 + (b || 0);
+    }, tzOf = (r) => r && r.tz || "Africa/Dakar", debutJour = (r, startMs, tz) => r.from && r.to && r.from !== r.to ? mins(r.from) : local(startMs, tz).min;
+    function ouvert(r, ms, startMs) {
+      if (!r) return !0;
+      let l = local(ms, tzOf(r)), d = l.dow;
+      if (startMs !== void 0 && r.unit !== "hour" && !(r.from && r.to && r.from !== r.to) && (d = local(ms - debutJour(r, startMs, tzOf(r)) * 6e4, tzOf(r)).dow), r.from && r.to && r.from !== r.to) {
+        let a = mins(r.from), b = mins(r.to);
+        if (a < b ? l.min < a || l.min >= b : l.min < a && l.min >= b) return !1;
+        a > b && l.min < b && (d = d === 1 ? 7 : d - 1);
+      }
+      return !(r.days && r.days.length && r.days.length < 7 && !r.days.includes(d));
+    }
+    function periode(r, startMs, ms) {
+      let n = Math.max(1, Number(r.n) || 1), tz = tzOf(r), a = local(startMs, tz), b = local(ms - debutJour(r, startMs, tz) * 6e4, tz), d = Math.round((Date.parse(b.date) - Date.parse(a.date)) / 864e5);
+      if (r.unit === "hour") return Math.floor((ms - startMs) / (n * 36e5));
+      if (r.unit === "week") {
+        let k = Math.floor((d + a.dow - 1) / 7), w = Math.floor(k / n);
+        return r.days && r.days.length ? k % n ? null : w * 10 + b.dow : w * 10;
+      }
+      if (r.unit === "month") {
+        let m = (x) => Number(x.date.slice(0, 4)) * 12 + Number(x.date.slice(5, 7)), k = m(b) - m(a), last = new Date(Date.UTC(Number(b.date.slice(0, 4)), Number(b.date.slice(5, 7)), 0)).getUTCDate();
+        return Number(b.date.slice(8)) < Math.min(Number(a.date.slice(8)), last) && k--, Math.floor(k / n);
+      }
+      return Math.floor(d / n);
+    }
+    function prochains(m, max = 6, from = Date.now()) {
+      let r = m.rule || {}, start = new Date(m.start_at || from).getTime(), end = m.end_at ? new Date(m.end_at).getTime() : 1 / 0, out = [];
+      if (m.mode === "now") return [new Date(from).toISOString()];
+      if (!["scheduled", "daily", "every_10_days", "recurring"].includes(m.mode)) return out;
+      let rr = m.mode === "daily" ? { ...r, unit: "day", n: 1 } : m.mode === "every_10_days" ? { ...r, unit: "day", n: 10 } : r, seen = null, pas = 15 * 6e4;
+      for (let t = Math.max(start, from), k = 0; t <= end && out.length < max && k < 12e3; t = Math.floor(t / pas) * pas + pas, k++) {
+        if (!ouvert(rr, t, m.mode === "recurring" ? start : void 0)) continue;
+        if (m.mode === "scheduled") return [new Date(t).toISOString()];
+        let p = periode(rr, start, t);
+        if (p === null || p === seen || seen === null && t > start && from > start && ouvert(rr, start, m.mode === "recurring" ? start : void 0) && p === periode(rr, start, from) && t - from > pas) continue;
+        seen = p, out.push(new Date(t).toISOString());
+        let n = Number(rr.n) || 1;
+        t += rr.unit === "month" ? (n * 28 - 2) * 864e5 : rr.unit === "day" ? (n - 1) * 864e5 : rr.unit === "hour" ? n * 36e5 - pas : 0;
+      }
+      return out;
+    }
+    var U = { hour: ["heure", "heures"], day: ["jour", "jours"], week: ["semaine", "semaines"], month: ["mois", "mois"] };
+    function dire(m) {
+      let r = m.rule || {}, n = Number(r.n) || 1, u = U[r.unit] || U.day, t = { now: "Une fois, tout de suite", scheduled: "Une fois, \xE0 la date choisie", recurring: n === 1 ? r.unit === "month" ? "Tous les mois" : r.unit === "week" ? "Toutes les semaines" : r.unit === "hour" ? "Toutes les heures" : "Tous les jours" : `${["week", "hour"].includes(r.unit) ? "Toutes" : "Tous"} les ${n} ${u[1]}`, daily: "Tous les jours", every_10_days: "Tous les 10 jours", each_login: "\xC0 chaque connexion", on_signup: "\xC0 l\u2019ajout d\u2019une boutique", before_due: `${m.days_before} jours avant l\u2019\xE9ch\xE9ance`, overdue: "Chaque jour de retard de paiement", inactive: `Apr\xE8s ${m.days_before} jours sans connexion`, incident: "Pendant un incident technique" }[m.mode] || "";
+      return m.mode === "recurring" && n === 1 && ["day", "week"].includes(r.unit || "day") && r.days && r.days.length && r.days.length < 5 && r.days.join() !== "6,7" ? t = "Chaque " + r.days.map((d) => J[d]).join(", ").replace(/, ([^,]*)$/, " et $1") : r.days && r.days.length && r.days.length < 7 && (t += r.days.join() === "1,2,3,4,5" ? ", en semaine" : r.days.join() === "6,7" ? ", le week-end" : r.days.length > 4 ? ", sauf le " + [1, 2, 3, 4, 5, 6, 7].filter((d) => !r.days.includes(d)).map((d) => J[d]).join(" et le ") : ", " + r.days.map((d) => J[d]).join(", ")), r.from && r.to && r.from !== r.to && (t += `, de ${r.from} \xE0 ${r.to}`), t;
+    }
+    var TZ = { "Africa/Dakar": "Dakar (GMT)", "Africa/Abidjan": "Abidjan (GMT)", "Africa/Casablanca": "Casablanca", "Africa/Douala": "Douala, Libreville", "Europe/Paris": "Paris, Bruxelles", "America/Montreal": "Montr\xE9al", "America/New_York": "New York" };
+    module.exports = { local, versUTC, versLocal, ouvert, periode, prochains, dire, TZ, J, mins };
+  }
+});
+
 // lib/centre/messages.js
 var require_messages = __commonJS({
   "lib/centre/messages.js"(exports, module) {
     "use strict";
-    var D = require_db(), day = (d) => new Date(d).toISOString().slice(0, 10), DAY = 864e5, PH = "D\xC9SACTIVER LE VERROUILLAGE", health = (s) => {
+    var D = require_db(), R = require_rythme(), day = (d) => new Date(d).toISOString().slice(0, 10), DAY = 864e5, PH = "D\xC9SACTIVER LE VERROUILLAGE", health = (s) => {
       let v = Object.values(s.health || {}).map((c) => c.pct).filter((x) => x != null);
       return v.length ? Math.min(...v) : null;
     };
@@ -495,12 +574,22 @@ var require_messages = __commonJS({
       return f ? (!f.status || !f.status.length ? s.status === "active" : f.status.includes(s.status)) && (!f.sub_status || !f.sub_status.length || f.sub_status.includes(s.sub_status)) && (!f.plan || s.plan === f.plan) && (!f.period || s.period === f.period) && (!f.health || health(s) != null && health(s) < 100) : s.status === "active";
     }
     function occurrence(m, shop, session, now = Date.now()) {
-      let today = day(now), start = new Date(m.start_at).getTime();
-      if (!m.active || m.deleted_at || !matches(m, shop) || start > now || m.end_at && new Date(m.end_at).getTime() < now || (m.stop_when_paid || m.lock === "paid") && !["retard", "attente"].includes(shop.sub_status)) return null;
+      let rule = m.rule || {}, today = R.local(now, rule.tz || "Africa/Dakar").date, start = new Date(m.start_at).getTime();
+      if (!m.active || m.deleted_at || !matches(m, shop) || start > now || m.end_at && new Date(m.end_at).getTime() < now || !R.ouvert(rule, now, m.mode === "recurring" ? start : void 0) || (m.design || {}).cdfin === "masquer" && m.countdown_to && new Date(m.countdown_to).getTime() <= now || (m.stop_when_paid || m.lock === "paid") && !["retard", "attente"].includes(shop.sub_status)) return null;
       switch (m.mode) {
         case "now":
         case "scheduled":
           return "unique";
+        case "recurring": {
+          let k = R.periode(rule, start, now);
+          return k === null ? null : "p:" + k;
+        }
+        case "inactive": {
+          let last = shop.last_login || shop.created_at;
+          return now - new Date(last).getTime() >= m.days_before * DAY ? "i:" + day(last) : null;
+        }
+        case "incident":
+          return shop.open_incidents > 0 ? "n:" + today : null;
         case "daily":
           return "j:" + today;
         case "every_10_days":
@@ -519,11 +608,12 @@ var require_messages = __commonJS({
       }
       return null;
     }
-    var fill = (t, s) => String(t || "").replace(/\{\{\s*(boutique|proprietaire|echeance|montant|formule)\s*\}\}/g, (_, k) => ({ boutique: s.name, proprietaire: s.owner_name || s.name, echeance: s.next_due ? (/* @__PURE__ */ new Date(s.next_due + "T12:00:00Z")).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" }) : "date \xE0 confirmer", montant: Number(s.price_xof).toLocaleString("fr-FR").replace(/\u202f/g, " ") + " F CFA", formule: s.plan || "" })[k]), active = () => D.q("cc_messages", `active=is.true&deleted_at=is.null&start_at=lte.${(/* @__PURE__ */ new Date()).toISOString()}&order=created_at.desc&limit=300`);
+    var fill = (t, s) => String(t || "").replace(/\{\{\s*(boutique|proprietaire|echeance|montant|formule)\s*\}\}/g, (_, k) => ({ boutique: s.name, proprietaire: s.owner_name || s.name, echeance: s.next_due ? (/* @__PURE__ */ new Date(s.next_due + "T12:00:00Z")).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" }) : "date \xE0 confirmer", montant: Number(s.price_xof).toLocaleString("fr-FR").replace(/\u202f/g, " ") + " F CFA", formule: s.plan || "" })[k]), active = () => D.q("cc_messages", `active=is.true&deleted_at=is.null&start_at=lte.${(/* @__PURE__ */ new Date()).toISOString()}&order=created_at.desc&limit=500`);
     async function globalLock() {
       let r = await D.one("cc_settings", { key: "lock" }), l = r && r.value;
       return l && l.active && !(l.until && new Date(l.until) <= /* @__PURE__ */ new Date()) ? l : null;
     }
+    var compteur = (m, s) => (m.design || {}).cdsrc === "echeance" ? s.next_due ? s.next_due + "T23:59:59Z" : null : m.countdown_to;
     async function sync(shop, session) {
       let [ms, lock] = await Promise.all([active(), globalLock()]), due = ms.map((m) => ({ m, o: occurrence(m, shop, session) })).filter((x) => x.o), out = [];
       if (due.length) {
@@ -531,14 +621,14 @@ var require_messages = __commonJS({
         let rows = await D.q("cc_deliveries", `project_id=eq.${shop.id}&message_id=in.(${due.map((x) => x.m.id).join(",")})&dismissed_at=is.null&select=id,message_id,occurrence,created_at,shown_at`);
         out = due.map((x) => {
           let r = rows.find((d) => d.message_id === x.m.id && d.occurrence === x.o);
-          return r && { id: r.id, title: fill(x.m.title, shop), body: fill(x.m.body, shop), kind: x.m.kind, design: x.m.design, html: fill(x.m.html, { ...shop, name: esc(shop.name), owner_name: esc(shop.owner_name), plan: esc(shop.plan) }), css: x.m.css, lock: x.m.lock, countdown_to: x.m.countdown_to, at: r.created_at, seen: !!r.shown_at };
+          return r && { id: r.id, title: fill(x.m.title, shop), body: fill(x.m.body, shop), kind: x.m.kind, design: x.m.design, html: fill(x.m.html, { ...shop, name: esc(shop.name), owner_name: esc(shop.owner_name), plan: esc(shop.plan) }), css: x.m.css, lock: x.m.lock, countdown_to: compteur(x.m, shop), at: r.created_at, seen: !!r.shown_at };
         }).filter(Boolean);
       }
       return lock && out.unshift({ id: "verrou", title: fill(lock.title, shop), body: fill(lock.body, shop), kind: "maintenance", design: { ...lock.design || {}, format: "grand", position: "plein" }, html: "", css: "", lock: "manual", countdown_to: lock.until || null, at: lock.since, seen: !0 }), out;
     }
     var esc = (s) => String(s || "").replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
     async function dispatch() {
-      let [ms, shops] = await Promise.all([active(), D.q("cc_shops", "status=in.(active,suspended)&select=id,name,status,sub_status,plan,period,next_due,created_at,health&limit=1000")]), rows = [];
+      let [ms, shops] = await Promise.all([active(), D.q("cc_shops", "status=in.(active,suspended)&select=id,name,status,sub_status,plan,period,next_due,created_at,health,last_login,open_incidents&limit=2000")]), rows = [];
       for (let m of ms) for (let s of shops) {
         let o = occurrence(m, s, null);
         o && rows.push({ message_id: m.id, project_id: s.id, occurrence: o });
@@ -606,7 +696,7 @@ var require_mail = __commonJS({
 var require_backup = __commonJS({
   "lib/centre/backup.js"(exports, module) {
     "use strict";
-    var crypto = __require("node:crypto"), D = require_db(), T = [["cc_projects", "id", ["access_hash"]], ["cc_payments", "id"], ["cc_templates", "id"], ["cc_messages", "id"], ["cc_notes", "id"], ["cc_comments", "id"], ["cc_requests", "id"], ["cc_maintenance", "id"], ["cc_recipients", "id"], ["cc_covers", "project_id"], ["cc_settings", "key"], ["cc_incidents", "id", [], "&limit=2000&order=opened_at.desc"]], HIDE = ["first", "mail", "sonde"];
+    var crypto = __require("node:crypto"), D = require_db(), T = [["cc_projects", "id", ["access_hash"]], ["cc_payments", "id"], ["cc_templates", "id"], ["cc_messages", "id"], ["cc_notes", "id"], ["cc_comments", "id"], ["cc_requests", "id"], ["cc_maintenance", "id"], ["cc_recipients", "id"], ["cc_covers", "project_id"], ["cc_images", "id"], ["cc_settings", "key"], ["cc_incidents", "id", [], "&limit=2000&order=opened_at.desc"]], HIDE = ["first", "mail", "sonde"];
     async function build() {
       let data = {}, counts = {};
       for (let [t, , drop, x] of T) {
@@ -641,6 +731,28 @@ var require_backup = __commonJS({
       return out;
     }
     module.exports = { make, daily, restore };
+  }
+});
+
+// lib/centre/activite.js
+var require_activite = __commonJS({
+  "lib/centre/activite.js"(exports, module) {
+    "use strict";
+    var D = require_db(), KINDS = ["ajout", "modification", "suppression", "autre"], VALEURS = ["nom", "name", "title", "titre", "prix", "price", "stock", "quantity", "quantite", "statut", "status", "categorie", "category", "promo", "discount", "actif", "active", "published", "reference", "sku"], PRIVE = /client|customer|user|utilisateur|commande|order|paiement|payment|message|reservation|facture|livraison/i, net = (o) => {
+      if (!o || typeof o != "object" || Array.isArray(o)) return null;
+      let r = {};
+      for (let [k, v] of Object.entries(o).slice(0, 40)) VALEURS.includes(k) && ["string", "number", "boolean"].includes(typeof v) && (r[k] = typeof v == "string" ? v.slice(0, 160) : v);
+      return Object.keys(r).length ? r : null;
+    };
+    function propre(x, detail) {
+      let object = String(x.object || "").toLowerCase().slice(0, 60), prive = PRIVE.test(object);
+      return { kind: KINDS.includes(x.kind) ? x.kind : "autre", object, item: detail && !prive ? String(x.item || "").slice(0, 200) : "", before: detail && !prive ? net(x.before) : null, after: detail && !prive ? net(x.after) : null, ok: x.ok !== !1, code: Number.isInteger(x.code) ? Math.max(0, Math.min(599, x.code)) : null, page: String(x.page || "").split(/[?#]/)[0].slice(0, 200), ...x.at && Math.abs(Date.now() - new Date(x.at)) < 864e5 ? { created_at: new Date(Math.min(Date.now(), new Date(x.at))).toISOString() } : { created_at: (/* @__PURE__ */ new Date()).toISOString() } };
+    }
+    async function noter(base, list) {
+      let rows = (list || []).map((x) => ({ project_id: null, session_id: null, before: null, after: null, ok: !0, code: null, page: "", item: "", object: "", ...base, ...x, item: String(x.item || "").slice(0, 200) }));
+      return rows.length && await D.ins("cc_actions", rows), rows.length;
+    }
+    module.exports = { noter, propre, KINDS, net };
   }
 });
 
@@ -957,6 +1069,38 @@ var require_content = __commonJS({
       for (let k of ["hero", "speed", "sectionLayout", "settings"]) changed(k) && parts.push({ hero: "photo Projets", speed: "vitesse logos", sectionLayout: "positions", settings: "param\xE8tres" }[k]);
       return parts.length ? parts.join(", ") : "aucun changement de contenu";
     }
+    var court = (v) => typeof v == "string" ? v.slice(0, 160) : v, LISTES = { projects: ["projets", (x) => x.title || String(x.url || "").replace(/^https?:\/\/(www\.)?|\/$/g, ""), ["title", "url", "desc", "pos", "img"]], logos: ["logos", (x) => x.name, ["name", "src", "wide"]], clients: ["clients", (x) => x.name, ["name", "sub", "logo", "black"]], reviews: ["avis", (x) => String(x.text || "").slice(0, 60), ["text", "rating", "clientId"]], sections: ["sections", (x) => x.name, ["name", "status", "variant", "content", "style", "visibility", "code"]] };
+    function changements(prev, next) {
+      prev = prev || {};
+      let out = [];
+      for (let [k, [objet, nom, champs]] of Object.entries(LISTES)) {
+        let a = new Map((prev[k] || []).map((x) => [x.id, x])), b = new Map((next[k] || []).map((x) => [x.id, x]));
+        for (let [i, x] of b) {
+          let o = a.get(i);
+          if (!o) {
+            out.push({ kind: "ajout", object: objet, item: nom(x) });
+            continue;
+          }
+          let c = champs.filter((f) => JSON.stringify(o[f]) !== JSON.stringify(x[f]));
+          if (c.length) {
+            let v = (y) => Object.fromEntries(c.map((f) => [f, y[f] !== null && typeof y[f] == "object" ? "modifi\xE9" : court(y[f])]));
+            out.push({ kind: "modification", object: objet, item: nom(x), before: v(o), after: v(x) });
+          }
+        }
+        for (let [i, x] of a) b.has(i) || out.push({ kind: "suppression", object: objet, item: nom(x) });
+        let ordre = (l) => (l || []).map((x) => x.id).filter((i) => a.has(i) && b.has(i)).join();
+        k !== "projects" && ordre(prev[k]) !== ordre(next[k]) && out.push({ kind: "modification", object: objet, item: "Ordre d\u2019affichage" });
+      }
+      (prev.hero || "") !== (next.hero || "") && out.push({ kind: "modification", object: "images", item: "Photo de la page Projets" }), prev.speed !== void 0 && prev.speed !== next.speed && out.push({ kind: "modification", object: "param\xE8tres", item: "Vitesse des logos", before: { valeur: prev.speed }, after: { valeur: next.speed } }), JSON.stringify(prev.sectionLayout) !== JSON.stringify(next.sectionLayout) && !out.some((x) => x.object === "sections") && out.push({ kind: "modification", object: "sections", item: "Positions sur la page" });
+      let N = { identity: "Identit\xE9 du site", seo: "R\xE9f\xE9rencement", publication: "Publication", forms: "Formulaires", sectionDefaults: "R\xE9glages des sections", notes: "Notes internes" }, p = normalizeSettings(prev.settings || {}), n = normalizeSettings(next.settings || {});
+      for (let g of ["public", "private"]) for (let k of Object.keys(n[g])) {
+        let o = p[g][k], v = n[g][k];
+        if (JSON.stringify(o) === JSON.stringify(v)) continue;
+        let c = v && typeof v == "object" ? Object.keys(v).filter((f) => JSON.stringify(o[f]) !== JSON.stringify(v[f])) : [];
+        out.push({ kind: "modification", object: "param\xE8tres", item: N[k] || k, ...c.length ? { before: Object.fromEntries(c.map((f) => [f, court(o[f])])), after: Object.fromEntries(c.map((f) => [f, court(v[f])])) } : {} });
+      }
+      return out.slice(0, 60);
+    }
     async function writeContent(data, baseRev, who, label) {
       validateContent(data);
       let cur = await getJSON(P_CONTENT), curRev = cur ? cur.etag : "none";
@@ -964,12 +1108,10 @@ var require_content = __commonJS({
         let e = new Error("Le site a \xE9t\xE9 modifi\xE9 depuis votre derni\xE8re lecture (autre onglet ou appareil). Rien n'a \xE9t\xE9 \xE9cras\xE9 : rechargez le gestionnaire puis refaites la modification.");
         throw e.status = 409, e.code = "conflict", e;
       }
-      let t = Date.now();
-      cur && await putJSON("history/v-" + String(t).padStart(14, "0") + "-" + sha1(curRev).slice(0, 6) + ".json", { t, label: "Avant " + (label || "modification"), by: who, data: cur.data }).catch(() => {
-      });
-      let put;
+      let t = Date.now(), copie = cur ? putJSON("history/v-" + String(t).padStart(14, "0") + "-" + sha1(curRev).slice(0, 6) + ".json", { t, label: "Avant " + (label || "modification"), by: who, data: cur.data }).catch(() => {
+      }) : null, put;
       try {
-        put = await putJSON(P_CONTENT, data, cur ? cur.etag : null);
+        put = await putJSON(P_CONTENT, data, cur ? cur.etag : null), await copie;
       } catch (e) {
         if (e.code === "conflict") {
           let err = new Error("Conflit d'\xE9criture : une autre modification vient d'\xEAtre enregistr\xE9e. Rien n'a \xE9t\xE9 \xE9cras\xE9, rechargez.");
@@ -982,20 +1124,18 @@ var require_content = __commonJS({
         let e = new Error("Relecture apr\xE8s \xE9criture non conforme.");
         throw e.status = 500, e.code = "verify", e;
       }
-      let summary = summarize(cur && cur.data, data);
-      await updateJSON("history/log.json", (d) => (d.entries = [{ t, by: who, label: label || "", summary, rev: back.etag }, ...d.entries || []].slice(0, 300), d), { entries: [] }).catch(() => {
+      let summary = summarize(cur && cur.data, data), journal = updateJSON("history/log.json", (d) => (d.entries = [{ t, by: who, label: label || "", summary, rev: back.etag }, ...d.entries || []].slice(0, 300), d), { entries: [] }).catch(() => {
+      }), menage = store().list("history/").then((l) => {
+        let list = l.filter((b) => /history\/v-/.test(b.pathname)).sort((x, y) => x.pathname.localeCompare(y.pathname));
+        return Promise.all(list.slice(0, Math.max(0, list.length - MAX_VERSIONS)).map((x) => store().del(x.pathname)));
+      }).catch(() => {
       });
-      try {
-        let list = (await store().list("history/")).filter((b) => /history\/v-/.test(b.pathname)).sort((a, b) => a.pathname.localeCompare(b.pathname));
-        for (; list.length > MAX_VERSIONS; ) await store().del(list.shift().pathname);
-      } catch {
-      }
-      return { rev: back.etag, savedAt: t, summary };
+      return await Promise.all([journal, menage]), { rev: back.etag, savedAt: t, summary, changes: changements(cur && cur.data, data) };
     }
     async function listVersions() {
-      let list = (await store().list("history/")).filter((b) => /history\/v-/.test(b.pathname)).sort((a, b) => b.pathname.localeCompare(a.pathname)).slice(0, MAX_VERSIONS), out = [];
-      for (let b of list.slice(0, 30)) {
-        let j = await getJSON(b.pathname);
+      let list = (await store().list("history/")).filter((b) => /history\/v-/.test(b.pathname)).sort((a, b) => b.pathname.localeCompare(a.pathname)).slice(0, MAX_VERSIONS), lus = await Promise.all(list.slice(0, 30).map((b) => getJSON(b.pathname).catch(() => null))), out = [];
+      for (let [i, b] of list.slice(0, 30).entries()) {
+        let j = lus[i];
         j && out.push({ id: b.pathname.replace("history/", "").replace(".json", ""), t: j.data.t, label: j.data.label, by: j.data.by, size: b.size, counts: counts(j.data.data) });
       }
       return out;
@@ -1014,6 +1154,19 @@ var require_content = __commonJS({
       if (!cur) throw bad("Rien \xE0 sauvegarder : aucune donn\xE9e enregistr\xE9e.");
       let t = Date.now();
       return await putJSON("history/v-" + String(t).padStart(14, "0") + "-" + sha1(cur.etag).slice(0, 6) + ".json", { t, label: label || "Sauvegarde manuelle", by: who, data: cur.data }), { t };
+    }
+    async function autotest() {
+      let id = "selftest/" + crypto.randomBytes(6).toString("hex"), payload = Buffer.from("221-" + Date.now()), t0 = Date.now(), w1 = await store().put(id, payload, { contentType: "text/plain" }), back = await store().get(id), seq = !!back && back.etag === w1.etag, stale = !1, tag = back && back.etag;
+      for (let i = 0; i < 3 && seq; i++) {
+        let w = await store().put(id, Buffer.from("221-v" + i + Date.now()), { ifMatch: tag, contentType: "text/plain" }), g = await store().get(id);
+        seq = !!g && g.etag === w.etag, tag = g && g.etag;
+      }
+      try {
+        await store().put(id, Buffer.from("x"), { ifMatch: '"vieux"', contentType: "text/plain" });
+      } catch (e) {
+        stale = e.code === "conflict";
+      }
+      return await store().del(id), { written: !0, readBack: !!back && back.buf.equals(payload), sequentialWrites: seq, staleRefused: stale, ms: Date.now() - t0 };
     }
     var MEDIA_TYPES = { "image/webp": "webp", "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif" };
     function sniff(buf) {
@@ -1041,7 +1194,7 @@ var require_content = __commonJS({
       };
       return walk(d), refs;
     }
-    module.exports = { P_CONTENT, FIXED_ANCHORS: S.FIXED_ANCHORS, STATUSES: S.STATUSES, cleanHtml, cleanCss, validateContent, normalizeSettings, publicView, readContent, writeContent, listVersions, restoreVersion, createBackup, saveMedia, getMedia, mediaRefs, counts, summarize, sniff };
+    module.exports = { P_CONTENT, FIXED_ANCHORS: S.FIXED_ANCHORS, STATUSES: S.STATUSES, cleanHtml, cleanCss, validateContent, normalizeSettings, publicView, readContent, writeContent, listVersions, restoreVersion, createBackup, saveMedia, getMedia, mediaRefs, counts, summarize, sniff, changements, autotest };
   }
 });
 
@@ -1173,9 +1326,9 @@ var require_auth2 = __commonJS({
 var require_page = __commonJS({
   "lib/centre/page.js"(exports, module) {
     "use strict";
-    module.exports.HTML = `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>Administration centrale \u2014 221 Digital</title><link rel="icon" href="/favicon.ico"><link rel="preload" as="image" href="/centre/logo.webp"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;550;600&family=Space+Grotesk:wght@500..700&display=swap"><link rel="stylesheet" href="/centre/assets/centre.css"></head><body><div id="app"></div><script type="module" src="/centre/assets/app.js"></script></body></html>
+    module.exports.HTML = `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><meta name="theme-color" content="#070B18"><title>Administration centrale \u2014 221 Digital</title><link rel="icon" href="/favicon.ico"><link rel="preload" as="font" type="font/woff2" href="/centre/police/inter.woff2" crossorigin><link rel="preload" as="font" type="font/woff2" href="/centre/police/space-grotesk.woff2" crossorigin><link rel="stylesheet" href="/centre/assets/centre-a03beb58.css"><link rel="modulepreload" href="/centre/assets/c-BKYSIFAH.js"><link rel="modulepreload" href="/centre/assets/c-V5FIVPUP.js"></head><body><div id="app"></div><script type="module" src="/centre/assets/app-WEB4PGDR.js"></script></body></html>
 `;
-    module.exports.CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' https://*.supabase.co; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
+    module.exports.CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: https:; connect-src 'self' https://*.supabase.co; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
   }
 });
 
@@ -1183,7 +1336,7 @@ var require_page = __commonJS({
 var require_centre = __commonJS({
   "api/centre.js"(exports, module) {
     "use strict";
-    var crypto = __require("node:crypto"), D = require_db(), A = require_auth(), H = require_health(), M = require_messages(), X = require_alerts(), Mail = require_mail(), Bk = require_backup(), { fail } = D, now = () => (/* @__PURE__ */ new Date()).toISOString(), today = () => now().slice(0, 10), UUID = /^[0-9a-f]{8}-[0-9a-f-]{27}$/, id = (v) => {
+    var crypto = __require("node:crypto"), D = require_db(), A = require_auth(), H = require_health(), M = require_messages(), X = require_alerts(), Mail = require_mail(), Bk = require_backup(), R = require_rythme(), Act = require_activite(), { fail } = D, now = () => (/* @__PURE__ */ new Date()).toISOString(), today = () => now().slice(0, 10), UUID = /^[0-9a-f]{8}-[0-9a-f-]{27}$/, id = (v) => {
       if (!UUID.test(String(v || ""))) throw fail(400, "R\xE9f\xE9rence invalide.");
       return String(v);
     }, str = (v, max, name, min = 0) => {
@@ -1222,13 +1375,31 @@ var require_centre = __commonJS({
       for (let r of rows) s[r.key] && Object.assign(s[r.key], r.value);
       return s;
     }
-    var HEX = /^#[0-9a-f]{6}$/i;
+    var HEX = /^#[0-9a-f]{6}$/i, IMG = /^\/api\/centre\?c=image&id=[0-9a-f]{8}-[0-9a-f-]{27}$/, img = (v, l) => v ? IMG.test(v) ? v : url(v, l) : "", opt = (v, l, d) => l.includes(v) ? v : d, ARTS = ["megaphone", "calendrier", "sablier", "outils", "cadeau", "fusee", "etoile", "alerte", "bouclier", "graphique", "carte", "coupe", "livraison", "idee", "coeur", "boutique"];
     function design(d) {
       d = d || {};
-      let o = { format: pick(d.format || "standard", ["bandeau", "compact", "standard", "grand"], "Format"), position: pick(d.position || "centre", ["haut", "bas", "centre", "gauche", "droite", "plein"], "Position"), radius: int(d.radius ?? 16, 0, 32, "Arrondi"), align: pick(d.align || "left", ["left", "center"], "Alignement") };
+      let o = { v: 6, format: pick(d.format || "standard", ["bandeau", "compact", "standard", "grand"], "Format"), position: pick(d.position || "centre", ["haut", "bas", "centre", "gauche", "droite", "plein"], "Position"), radius: int(d.radius ?? 16, 0, 32, "Arrondi"), align: pick(d.align || "left", ["left", "center"], "Alignement") };
       for (let [k, v] of [["bg", "#FFFFFF"], ["fg", "#0E1526"], ["accent", "#2F6BFF"]])
         if (o[k] = d[k] || v, !HEX.test(o[k])) throw fail(400, "Couleur invalide : format #RRGGBB attendu.");
-      return o.logo = !d.logo || d.logo === "221" ? d.logo || "" : url(d.logo, "Logo"), o.format === "bandeau" && !["haut", "bas"].includes(o.position) && (o.position = "haut"), o;
+      o.bg2 = HEX.test(d.bg2 || "") ? d.bg2 : "", o.logo = !d.logo || d.logo === "221" ? d.logo || "" : img(d.logo, "Logo"), o.logoPos = opt(d.logoPos, ["gauche", "centre", "droite"], ""), o.image = img(d.image, "Image"), o.art = opt(d.art, ARTS, ""), o.place = opt(d.place, ["haut", "cote", "cote-droit", "fond", "icone"], "haut"), o.voile = int(d.voile ?? 55, 0, 95, "Voile"), o.police = opt(d.police, ["moderne", "titre", "classique"], "moderne"), o.titre = opt(d.titre, ["grand"], ""), o.bord = opt(d.bord, ["fil", "cadre", "double"], ""), o.ruban = str(d.ruban, 30, "\xC9tiquette"), o.cd = opt(d.cd, ["blocs", "pleins", "ligne", "cercles"], "blocs"), o.cdfin = opt(d.cdfin, ["masquer"], ""), o.cdsrc = opt(d.cdsrc, ["echeance"], ""), o.compte = !!d.compte;
+      let b = d.bouton || {};
+      if (o.bouton = null, b.label || b.url) {
+        let u = String(b.url || "").trim();
+        if (o.bouton = { label: str(b.label, 40, "Texte du bouton", 1), url: /^(mailto:[^\s@]+@[^\s@]+|tel:\+?[\d ().-]{4,30})$/.test(u) ? u : url(u, "Lien du bouton") }, !o.bouton.url) throw fail(400, "Ajoutez le lien du bouton.");
+      }
+      return o.format === "bandeau" && !["haut", "bas"].includes(o.position) && (o.position = "haut"), o;
+    }
+    var TPLC = ["Annonces", "Tarifs", "Maintenance", "Nouveaut\xE9s", "Alertes", "F\xE9licitations", "Commercial", "Compte \xE0 rebours", "Minimaliste", "\xC9l\xE9gant"];
+    function regle(r) {
+      r = r || {};
+      let o = { tz: R.TZ[r.tz] ? r.tz : "Africa/Dakar" }, j = [...new Set([].concat(r.days || []).map(Number).filter((x) => x >= 1 && x <= 7))].sort();
+      j.length && j.length < 7 && (o.days = j);
+      let h = /^([01]\d|2[0-3]):[0-5]\d$/;
+      if (r.from || r.to) {
+        if (!h.test(r.from || "") || !h.test(r.to || "")) throw fail(400, "Indiquez l\u2019heure de d\xE9but et l\u2019heure de fin d\u2019affichage.");
+        r.from !== r.to && (o.from = r.from, o.to = r.to);
+      }
+      return r.unit && (o.unit = pick(r.unit, ["hour", "day", "week", "month"], "Fr\xE9quence"), o.n = int(r.n || 1, 1, 90, "Fr\xE9quence")), o;
     }
     var cleanHtml = (h) => str(h, 2e4, "HTML").replace(/<\s*(script|iframe|object)\b[\s\S]*?<\/\s*\1\s*>/gi, "").replace(/<\/?\s*(script|iframe|object|embed|form|meta|link|base)\b[^>]*>/gi, "").replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "").replace(/javascript\s*:/gi, ""), cleanCss = (c) => str(c, 2e4, "CSS").replace(/<\/?style[^>]*>/gi, "").replace(/@import[^;]*;?/gi, ""), mailNow = () => Mail.process(10).catch(() => {
     }), shopById = async (v) => {
@@ -1248,6 +1419,17 @@ var require_centre = __commonJS({
       for (let n of fresh) await X.mail({ kind: n.kind === "domain" ? "incident" : "payment", severity: "warning", subject: n.title, body: n.body, dedupe: n.dedupe });
       return fresh.length;
     }
+    async function rappels() {
+      let l = await D.q("cc_notes", `remind_at=lte.${now()}&reminded_at=is.null&deleted_at=is.null&done=is.false&select=id,title,body,remind_at,due_at,project_id&limit=50`), k = 0;
+      for (let n of l) {
+        let [x] = await D.upd("cc_notes", `id=eq.${n.id}&reminded_at=is.null`, { reminded_at: now() });
+        if (!x) continue;
+        k++;
+        let t = n.title || "Note sans titre", d = `note:${n.id}:${n.remind_at}`;
+        await D.ins("cc_notifications", { kind: "note", severity: "warning", title: "Rappel : " + t, body: (n.due_at ? "\xC9ch\xE9ance : " + X.when(n.due_at) + ". " : "") + n.body.slice(0, 200), project_id: n.project_id, dedupe: d }, "dedupe"), await X.mail({ kind: "note", severity: "warning", subject: "Rappel : " + t, body: n.body.slice(0, 3e3) || t, dedupe: d });
+      }
+      return k;
+    }
     var SITE_IMG = { "@projet-jawliner": "jawliner", "@projet-senluxe": "senluxe", "@projet-galeriedor": "galeriedor", "@projet-macstore": "macstore" }, siteCache = null;
     async function siteProjects() {
       if (siteCache && Date.now() - siteCache.t < 6e4) return siteCache.v;
@@ -1261,10 +1443,19 @@ var require_centre = __commonJS({
       let t = Date.now(), s = Object.values(ses && ses.data.sessions || {}).filter((x) => x.exp > t);
       return { available: !0, days: hits && hits.data.days || {}, sessions: s.map((x) => ({ created: x.created, last: x.last, exp: x.exp, ua: x.ua, role: x.role })), events: (lg && lg.data.events || []).slice(0, 30).map((x) => ({ t: x.t, ok: x.ok, ua: x.ua, note: x.note })) };
     }
-    var SHOP_LIST = "select=id,slug,name,owner_name,email,phone,username,has_code,access_set_at,access_status,site_url,manager_url,status,plan,price_xof,period,start_date,next_due,days_left,created_on,created_at,sub_status,last_paid,paid_total,paid_count,late_amount,online,last_login,last_seen,health,secrets,widget_seen,open_incidents,settings,notes,github_owner,github_repo,db_kind,vercel_project&order=created_at.desc&limit=1000", admin = {
-      "GET boot": async () => {
-        let [shops, st, plans, dash, pl, lock] = await Promise.all([D.q("cc_shops", SHOP_LIST), settings(), D.q("plans", "select=id,name,price_month_xof,price_year_xof&active=is.true&order=sort").catch(() => []), D.rpc("cc_dashboard"), D.q("cc_checks", "project_id=is.null&order=created_at.desc&limit=1"), M.globalLock()]), site = await siteProjects().catch(() => []);
-        return { shops, site, settings: st, plans, dash, platform: pl[0] || null, lock, production: process.env.VERCEL_ENV === "production" };
+    var SHOP_LIST = "select=id,slug,name,owner_name,email,phone,username,has_code,access_set_at,access_status,site_url,manager_url,status,plan,price_xof,period,start_date,next_due,days_left,created_on,created_at,sub_status,last_paid,paid_total,paid_count,late_amount,online,last_login,last_seen,health,secrets,widget_seen,open_incidents,active_now,left_at,settings,notes,github_owner,github_repo,db_kind,vercel_project&order=created_at.desc&limit=2000", leger = (l) => l.map((s) => {
+      let h = {};
+      for (let [k, c] of Object.entries(s.health || {})) {
+        let d = c.data || {};
+        h[k] = { status: c.status, pct: c.pct, at: c.at, detail: c.detail, parts: (c.parts || []).map((p) => p.s === "ok" ? { k: p.k, s: "ok" } : { k: p.k, s: p.s, l: p.l, d: p.d }), data: k === "domain" ? d : { engine: d.engine } };
+      }
+      return { ...s, health: h };
+    }), admin = {
+      "GET boot": async (c) => {
+        let [shops, st, plans, dash, pl, lock, site, bin] = await Promise.all([D.q("cc_shops", SHOP_LIST), settings(), D.q("plans", "select=id,name,price_month_xof,price_year_xof&active=is.true&order=sort").catch(() => []), D.rpc("cc_dashboard"), D.q("cc_checks", "project_id=is.null&order=created_at.desc&limit=1"), M.globalLock(), siteProjects().catch(() => []), D.q("cc_projects", "deleted_at=not.is.null&select=id").catch(() => [])]), o = {};
+        Object.assign(o, { shops: leger(shops), site, corbeille: bin.length, settings: st, plans, dash, platform: pl[0] || null, lock, production: process.env.VERCEL_ENV === "production" });
+        let h = A.sha(JSON.stringify(o)).slice(0, 20);
+        return c.query.get("h") === h ? { same: !0 } : { ...o, h };
       },
       "GET dashboard": async () => {
         await tick().catch((e) => D.ins("cc_errors", { source: "t\xE2ches", message: String(e.message).slice(0, 300) }));
@@ -1402,7 +1593,7 @@ var require_centre = __commonJS({
           let v = str(b.cover, 600, "Image");
           st.cover = !v || v === "image" || /^\/(centre\/projets|api\/media)\/[\w.-]+$/.test(v) ? v : url(v, "Image");
         }
-        return b.rights && (st.rights = { abonnement: b.rights.abonnement !== !1, demandes: b.rights.demandes !== !1 }), b.session_days !== void 0 && (st.session_days = b.session_days ? int(b.session_days, 1, 90, "Dur\xE9e de session") : null), b.redirect !== void 0 && (st.redirect = pick(b.redirect, ["auto", "direct", "espace"], "Ouverture")), await D.upd("cc_projects", { id: s.id }, { settings: st, updated_at: now() }), await c.audit(b.rights || b.session_days !== void 0 || b.redirect !== void 0 ? "gestionnaire.parametres" : "boutique.presentation", s), { shop: await shopById(s.id) };
+        return b.rights && (st.rights = { abonnement: b.rights.abonnement !== !1, demandes: b.rights.demandes !== !1 }), b.session_days !== void 0 && (st.session_days = b.session_days ? int(b.session_days, 1, 90, "Dur\xE9e de session") : null), b.redirect !== void 0 && (st.redirect = pick(b.redirect, ["auto", "direct", "espace"], "Ouverture")), b.activite !== void 0 && (st.activite = pick(b.activite, ["detail", "simple"], "Suivi")), await D.upd("cc_projects", { id: s.id }, { settings: st, updated_at: now() }), await c.audit(b.rights || b.session_days !== void 0 || b.redirect !== void 0 ? "gestionnaire.parametres" : "boutique.presentation", s), { shop: await shopById(s.id) };
       },
       "POST shop/cover": async (c) => {
         let s = await shopById(c.body.id), m = /^data:(image\/(?:webp|jpeg|png));base64,([A-Za-z0-9+/=]+)$/.exec(String(c.body.data || ""));
@@ -1447,14 +1638,24 @@ var require_centre = __commonJS({
         return await c.audit("paiement.annule", s, { montant: r.amount, motif: c.body.reason, echeance_retablie: r.due_restored }), { shop: s, due_restored: r.due_restored };
       },
       "GET messages": async () => {
-        let [messages, deliveries, templates, lock] = await Promise.all([D.q("cc_messages", "deleted_at=is.null&order=created_at.desc&limit=300"), D.q("cc_deliveries", "order=created_at.desc&limit=2000"), D.q("cc_templates", "deleted_at=is.null&order=favorite.desc,category,name"), M.globalLock()]);
-        return { messages, deliveries, templates, lock, phrase: M.PH };
+        let [messages, camp, templates, lock] = await Promise.all([D.q("cc_messages", "deleted_at=is.null&order=created_at.desc&limit=300"), D.rpc("cc_campaigns"), D.q("cc_templates", "deleted_at=is.null&order=favorite.desc,category,name"), M.globalLock()]);
+        return { messages, chiffres: camp.messages, jours: camp.jours, templates, lock, phrase: M.PH };
+      },
+      "GET deliveries": async (c) => {
+        let o = Math.max(0, Number(c.query.get("offset")) || 0), w = (c.query.get("message") ? "&message_id=eq." + id(c.query.get("message")) : "") + (c.query.get("project") ? "&project_id=eq." + id(c.query.get("project")) : "") + ({ vu: "&shown_at=not.is.null", attente: "&shown_at=is.null" }[c.query.get("etat")] || ""), rows = await D.q("cc_deliveries", `select=id,message_id,project_id,occurrence,created_at,shown_at,dismissed_at,cc_messages(title)&order=created_at.desc&offset=${o}&limit=51` + w);
+        return { deliveries: rows.slice(0, 50), suite: rows.length > 50 };
+      },
+      "POST message/preview": async (c) => {
+        let b = c.body, m = { mode: b.mode, start_at: b.start_at || now(), end_at: b.end_at, rule: regle(b.rule), days_before: b.days_before };
+        return { prochains: R.prochains(m, 8), phrase: R.dire(m) };
       },
       "POST message/recipients": async (c) => ({ recipients: (await audience(c.body)).map((s) => ({ id: s.id, name: s.name, email: s.email, sub_status: s.sub_status, status: s.status })) }),
       "POST message/save": async (c) => {
         let b = c.body, cur = b.id ? await D.one("cc_messages", { id: id(b.id) }) : null;
         if (b.id && !cur) throw fail(404, "Message introuvable.");
-        let mode = pick(b.mode, ["now", "scheduled", "daily", "every_10_days", "each_login", "on_signup", "before_due", "overdue"], "Fr\xE9quence"), dt = (v, n) => {
+        let mode = pick(b.mode, ["now", "scheduled", "recurring", "daily", "every_10_days", "each_login", "on_signup", "before_due", "overdue", "inactive", "incident"], "Fr\xE9quence"), rule = regle(b.rule);
+        if (mode === "recurring" && !rule.unit) throw fail(400, "Choisissez la fr\xE9quence.");
+        let dt = (v, n) => {
           if (!v) return null;
           let t = new Date(v);
           if (isNaN(t)) throw fail(400, n + " : date invalide.");
@@ -1475,7 +1676,11 @@ var require_centre = __commonJS({
         }
         let lock = pick(b.lock || "none", ["none", "ack", "paid", "manual"], "Verrouillage");
         lock !== "none" && A.fresh(c.session);
-        let row = { project_id: null, targets, filters, title: str(b.title, 160, "Titre", 1), body: str(b.body, 4e3, "Message", b.html ? 0 : 1) || " ", kind: pick(b.kind || "info", ["info", "payment", "alert", "maintenance", "news"], "Type"), mode, start_at: start, end_at: end, days_before: int(b.days_before || 7, 1, 60, "Jours avant \xE9ch\xE9ance"), stop_when_paid: !!b.stop_when_paid, design: design(b.design), html: cleanHtml(b.html), css: cleanCss(b.css), template_id: b.template_id ? id(b.template_id) : null, lock, countdown_to: dt(b.countdown_to, "Compte \xE0 rebours"), updated_at: now() }, m;
+        let row = { project_id: null, targets, filters, title: str(b.title, 160, "Titre", 1), body: str(b.body, 4e3, "Message", b.html ? 0 : 1) || " ", kind: pick(b.kind || "info", ["info", "payment", "alert", "maintenance", "news"], "Type"), mode, start_at: start, end_at: end, days_before: int(b.days_before || 7, 1, 365, "Nombre de jours"), rule, category: opt(b.category, TPLC, ""), stop_when_paid: !!b.stop_when_paid, design: design(b.design), html: cleanHtml(b.html), css: cleanCss(b.css), template_id: b.template_id ? id(b.template_id) : null, lock, countdown_to: dt(b.countdown_to, "Compte \xE0 rebours"), updated_at: now() };
+        if (row.design.compte && !row.design.cdsrc && !row.countdown_to) throw fail(400, "Ce mod\xE8le affiche un compteur : choisissez sa date et son heure de fin.");
+        if (row.design.cdsrc && (row.countdown_to = null), row.countdown_to && !cur && new Date(row.countdown_to) <= /* @__PURE__ */ new Date()) throw fail(400, "La fin du compteur est d\xE9j\xE0 pass\xE9e.");
+        cur && cur.start_at !== row.start_at && mode === "recurring" && await D.upd("cc_deliveries", `message_id=eq.${cur.id}&shown_at=is.null`, { dismissed_at: now() });
+        let m;
         if (cur) [m] = await D.upd("cc_messages", { id: cur.id }, row);
         else {
           let idem = str(b.idem, 60, "Cl\xE9", 8);
@@ -1502,8 +1707,17 @@ var require_centre = __commonJS({
         let v = { active: !0, title: str(b.title, 160, "Titre", 1), body: str(b.body, 2e3, "Message", 1), design: design(b.design), until: until ? until.toISOString() : null, since: cur ? cur.since : now() };
         return await D.up("cc_settings", { key: "lock", value: v, updated_at: now() }, "key"), await c.audit("verrouillage.active", null, { titre: v.title }), { lock: v };
       },
+      "POST image": async (c) => {
+        let m = /^data:(image\/(?:webp|jpeg|png));base64,([A-Za-z0-9+/=]+)$/.exec(String(c.body.data || ""));
+        if (!m) throw fail(400, "Image invalide.");
+        if (m[2].length > 19e4) throw fail(400, "Image trop lourde apr\xE8s r\xE9duction.");
+        let h = Buffer.from(m[2].slice(0, 24), "base64");
+        if (!(h.toString("latin1", 0, 4) === "RIFF" || h[0] === 255 && h[1] === 216 || h[0] === 137 && h[1] === 80)) throw fail(400, "Ce fichier n\u2019est pas une image.");
+        let [r] = await D.ins("cc_images", { mime: m[1], data: m[2] });
+        return { url: "/api/centre?c=image&id=" + r.id };
+      },
       "POST template/save": async (c) => {
-        let b = c.body, r = { name: str(b.name, 80, "Nom du mod\xE8le", 1), category: pick(b.category, ["Annonces", "Tarifs", "Maintenance", "Nouveaut\xE9s", "Alertes", "F\xE9licitations", "Commercial"], "Cat\xE9gorie"), title: str(b.title, 160, "Titre"), body: str(b.body, 4e3, "Message"), design: design(b.design), html: cleanHtml(b.html), css: cleanCss(b.css), favorite: !!b.favorite, updated_at: now() }, [t] = b.id ? await D.upd("cc_templates", { id: id(b.id) }, r) : await D.ins("cc_templates", r);
+        let b = c.body, r = { name: str(b.name, 80, "Nom du mod\xE8le", 1), category: pick(b.category, TPLC, "Cat\xE9gorie"), title: str(b.title, 160, "Titre"), body: str(b.body, 4e3, "Message"), design: design(b.design), html: cleanHtml(b.html), css: cleanCss(b.css), favorite: !!b.favorite, updated_at: now() }, [t] = b.id ? await D.upd("cc_templates", { id: id(b.id) }, r) : await D.ins("cc_templates", r);
         if (!t) throw fail(404, "Mod\xE8le introuvable.");
         return await c.audit(b.id ? "modele.modifie" : "modele.cree", null, { nom: t.name }), { template: t };
       },
@@ -1539,13 +1753,26 @@ var require_centre = __commonJS({
         }
         let email = str(b.email, 200, "Adresse e-mail", 5).toLowerCase();
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw fail(400, "Adresse e-mail invalide.");
-        let r = { email, active: b.active !== !1, kinds: [].concat(b.kinds || []).filter((k) => X.KINDS[k]) };
+        let r = { email, name: str(b.name, 80, "Nom"), critical: b.critical !== !1, active: b.active !== !1, kinds: [].concat(b.kinds || []).filter((k) => X.KINDS[k]) };
         if (b.id) await D.upd("cc_recipients", { id: id(b.id) }, r);
         else {
-          if ((await D.q("cc_recipients", "select=id")).length >= 20) throw fail(400, "20 adresses maximum.");
+          if ((await D.q("cc_recipients", "select=id")).length >= 50) throw fail(400, "50 adresses maximum.");
           await D.ins("cc_recipients", r);
         }
         return await c.audit(b.id ? "email.destinataire_modifie" : "email.destinataire_ajoute", null, { nom: email }), {};
+      },
+      "POST mail/toggle": async (c) => {
+        let [r] = await D.upd("cc_recipients", { id: id(c.body.id) }, { active: !!c.body.active });
+        if (!r) throw fail(404, "Adresse introuvable.");
+        return await c.audit("email.destinataire_modifie", null, { nom: r.email, type: r.active ? "activ\xE9e" : "d\xE9sactiv\xE9e" }), {};
+      },
+      "POST mail/recipients": async (c) => {
+        let l = [...new Set(String(c.body.emails || "").toLowerCase().split(/[\s,;]+/).filter(Boolean))], bad = l.filter((x) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x));
+        if (!l.length) throw fail(400, "Indiquez au moins une adresse.");
+        if (bad.length) throw fail(400, "Adresse invalide : " + bad[0].slice(0, 80));
+        if ((await D.q("cc_recipients", "select=id")).length + l.length > 50) throw fail(400, "50 adresses maximum.");
+        let kinds = [].concat(c.body.kinds || []).filter((k) => X.KINDS[k]), r = await D.ins("cc_recipients", l.map((email) => ({ email, kinds, critical: c.body.critical !== !1 })), "email");
+        return r.length && await c.audit("email.destinataire_ajoute", null, { nom: r.map((x) => x.email).join(", ").slice(0, 300) }), { ajoutees: r.length, deja: l.length - r.length };
       },
       "POST mail/test": async (c) => {
         if (!(await Mail.conf()).vault) throw fail(400, "Connectez d\u2019abord le service d\u2019envoi.");
@@ -1558,13 +1785,108 @@ S\u2019il vous parvient, les alertes sont pr\xEAtes.` });
       },
       "POST mail/retry": async (c) => (await D.upd("cc_emails", `id=eq.${id(c.body.id)}&status=in.(failed,bounced,queued)`, { status: "queued", attempts: 0, next_try: now(), error: "", provider_id: null }), await Mail.process(10), {}),
       "POST mail/refresh": async () => Mail.process(20),
-      "GET notes": async () => ({ notes: await D.q("cc_notes", "deleted_at=is.null&order=pinned.desc,updated_at.desc&limit=1000") }),
-      "POST note/save": async (c) => {
-        let b = c.body, r = { project_id: b.project_id ? (await shopById(b.project_id)).id : null, title: str(b.title, 200, "Titre"), body: str(b.body, 2e4, "Note"), category: str(b.category, 60, "Cat\xE9gorie") || "G\xE9n\xE9ral", priority: pick(b.priority || "normal", ["low", "normal", "high"], "Priorit\xE9"), note_date: date(b.note_date, "Date") || today(), pinned: !!b.pinned, updated_at: now() }, [n] = b.id ? await D.upd("cc_notes", { id: id(b.id) }, r) : await D.ins("cc_notes", r);
-        if (!n) throw fail(404, "Note introuvable.");
-        return { note: n };
+      /* Notes : la liste donne un extrait, la page donne la note entière. « rev » empêche deux fenêtres de s'écraser. */
+      "GET notes": async (c) => {
+        let [n, f] = await Promise.all([D.q("cc_notes", (c.query.get("corbeille") ? "deleted_at=not.is.null" : "deleted_at=is.null") + "&order=pinned.desc,updated_at.desc&limit=3000"), D.q("cc_files", "note_id=not.is.null&ready=is.true&select=note_id&limit=5000")]), k = {};
+        for (let x of f) k[x.note_id] = (k[x.note_id] || 0) + 1;
+        return { notes: n.map((x) => ({ ...x, files: k[x.id] || 0 })) };
       },
-      "POST note/delete": async (c) => (await D.upd("cc_notes", { id: id(c.body.id) }, { deleted_at: c.body.restore ? null : now() }), {}),
+      "GET note": async (c) => {
+        let i = id(c.query.get("id")), [n, files] = await Promise.all([D.one("cc_notes", { id: i }), D.q("cc_files", `note_id=eq.${i}&ready=is.true&order=created_at`)]);
+        if (!n || n.deleted_at) throw fail(404, "Cette note n\u2019existe plus.");
+        return { note: n, files };
+      },
+      "POST note/save": async (c) => {
+        let b = c.body, has = (k) => b[k] !== void 0, r = { updated_at: now() }, quand = (v, l) => {
+          if (!v) return null;
+          let t = new Date(v);
+          if (isNaN(t)) throw fail(400, l + " : date invalide.");
+          return t.toISOString();
+        };
+        if (has("project_id") && (r.project_id = b.project_id ? (await shopById(b.project_id)).id : null), has("title") && (r.title = str(b.title, 200, "Titre")), has("body") && (r.body = String(b.body || ""), r.body.length > 1e5))
+          throw fail(400, "Note : 100 000 caract\xE8res maximum.");
+        if (has("category") && (r.category = str(b.category, 60, "Cat\xE9gorie") || "G\xE9n\xE9ral"), has("priority") && (r.priority = pick(b.priority, ["low", "normal", "high", "urgent"], "Priorit\xE9")), has("color") && (r.color = pick(b.color || "", ["", "c1", "c2", "c3", "c4", "c5", "c6"], "Couleur")), has("note_date") && (r.note_date = date(b.note_date, "Date") || today()), has("pinned") && (r.pinned = !!b.pinned), has("done") && (r.done = !!b.done), has("due_at") && (r.due_at = quand(b.due_at, "\xC9ch\xE9ance")), has("remind_at") && (r.remind_at = quand(b.remind_at, "Rappel"), r.reminded_at = null), !b.id) {
+          let idem = b.nouvel_id && UUID.test(b.nouvel_id) ? { id: b.nouvel_id } : {}, [n2] = await D.ins("cc_notes", { ...r, ...idem }, "id");
+          if (n2) return { note: n2 };
+          let o = await D.one("cc_notes", { id: b.nouvel_id }), [m] = await D.upd("cc_notes", { id: o.id }, { ...r, rev: o.rev + 1 });
+          return { note: m };
+        }
+        let i = id(b.id), rev = b.rev === void 0 ? null : int(b.rev, 1, 2e9, "Version"), cur = rev === null ? (await D.one("cc_notes", { id: i }) || {}).rev : rev, [n] = await D.upd("cc_notes", `id=eq.${i}&deleted_at=is.null&rev=eq.${cur || 0}`, { ...r, rev: (cur || 0) + 1 });
+        if (n) return { note: n };
+        let x = await D.one("cc_notes", { id: i });
+        if (!x || x.deleted_at) throw fail(404, "Cette note a \xE9t\xE9 supprim\xE9e.");
+        return { conflit: !0, note: x };
+      },
+      "POST note/etat": async (c) => {
+        let b = c.body, i = [].concat(b.ids || b.id || []).map(id).slice(0, 200), w = `id=in.(${i.join(",")})`, P2 = { archiver: { archived_at: now(), pinned: !1 }, sortir: { archived_at: null }, supprimer: { deleted_at: now() }, restaurer: { deleted_at: null, archived_at: null } }[b.etat];
+        if (!P2 || !i.length) throw fail(400, "Action inconnue.");
+        return await D.upd("cc_notes", w, P2), {};
+      },
+      "POST note/copie": async (c) => {
+        let n = await D.one("cc_notes", { id: id(c.body.id) });
+        if (!n) throw fail(404, "Note introuvable.");
+        let { id: _i, created_at: _c, updated_at: _u, deleted_at: _d, archived_at: _a, reminded_at: _r, rev: _v, ...r } = n, [x] = await D.ins("cc_notes", { ...r, title: ((n.title || "Sans titre") + " (copie)").slice(0, 200), pinned: !1, remind_at: null });
+        return { note: x };
+      },
+      "POST note/effacer": async (c) => {
+        let n = await D.one("cc_notes", { id: id(c.body.id) });
+        if (!n || !n.deleted_at) throw fail(400, "Placez d\u2019abord cette note dans la corbeille.");
+        for (let f of await D.q("cc_files", "note_id=eq." + n.id))
+          await D.removeFile(f.path).catch(() => {
+          }), await D.del("cc_files", { id: f.id });
+        return await D.del("cc_notes", { id: n.id }), {};
+      },
+      /* Corbeille des projets : un seul à la fois, rétablissable avec tout son historique */
+      "POST shop/delete": async (c) => {
+        A.fresh(c.session);
+        let s = await shopById(c.body.id);
+        if (String(c.body.confirm || "").trim().toLowerCase() !== s.name.trim().toLowerCase()) throw fail(400, "Le nom saisi ne correspond pas \xE0 ce projet.");
+        let x = s.id.slice(0, 8);
+        if (!(await D.upd("cc_projects", `id=eq.${s.id}&deleted_at=is.null`, { deleted_at: now(), trash: { slug: s.slug, username: s.username, status: s.status, access_status: s.access_status, reason: s.status_reason }, slug: s.slug.slice(0, 48) + "-" + x, username: s.username.slice(0, 48) + "-" + x, status: "archived", access_status: "blocked", status_reason: "Supprim\xE9", updated_at: now() })).length) throw fail(404, "Projet d\xE9j\xE0 supprim\xE9.");
+        return await D.upd("cc_client_sessions", `project_id=eq.${s.id}&revoked_at=is.null`, { revoked_at: now() }), await D.upd("cc_incidents", `project_id=eq.${s.id}&closed_at=is.null`, { closed_at: now(), status: "resolved", note: "Projet supprim\xE9" }), await c.audit("boutique.supprimee", s), { id: s.id };
+      },
+      "GET corbeille": async () => ({ projets: (await D.q("cc_projects", "deleted_at=not.is.null&select=id,name,owner_name,site_url,deleted_at,trash,settings&order=deleted_at.desc")).map((p) => ({ ...p, trash: { status: (p.trash || {}).status } })) }),
+      "POST shop/undelete": async (c) => {
+        let p = await D.one("cc_projects", { id: id(c.body.id) });
+        if (!p || !p.deleted_at) throw fail(404, "Ce projet n\u2019est pas dans la corbeille.");
+        let t = p.trash || {}, libre = async (k, v) => v && !await D.one("cc_projects", { [k]: v }, "select=id") ? v : p[k];
+        await D.upd("cc_projects", { id: p.id }, { deleted_at: null, trash: {}, slug: await libre("slug", t.slug), username: await libre("username", t.username), status: t.status || "active", access_status: t.access_status || "active", status_reason: t.reason || "", updated_at: now() });
+        let s = await shopById(p.id);
+        return await c.audit("boutique.restauree", s), { shop: s };
+      },
+      "POST shop/purge": async (c) => {
+        A.fresh(c.session);
+        let p = await D.one("cc_projects", { id: id(c.body.id) });
+        if (!p || !p.deleted_at) throw fail(400, "Placez d\u2019abord ce projet dans la corbeille.");
+        if (String(c.body.confirm || "").trim().toLowerCase() !== p.name.trim().toLowerCase()) throw fail(400, "Le nom saisi ne correspond pas \xE0 ce projet.");
+        await Bk.make("manuelle");
+        for (let f of await D.q("cc_files", "project_id=eq." + p.id)) await D.removeFile(f.path).catch(() => {
+        });
+        return await D.rpc("cc_project_purge", { p_id: p.id }), await c.audit("boutique.effacee", { id: null, name: p.name }), {};
+      },
+      /* Activité des gestionnaires : présence, modifications, temps passé */
+      "GET activite": async (c) => {
+        let p = c.query, from = date(p.get("from"), "D\xE9but", 1), to = date(p.get("to"), "Fin", 1);
+        if (Date.parse(to) - Date.parse(from) > 400 * DAYMS || to < from) throw fail(400, "P\xE9riode invalide.");
+        let proj = p.get("project") ? id(p.get("project")) : null, kind = p.get("kind") ? pick(p.get("kind"), Act.KINDS, "Type") : null, [st, live] = await Promise.all([D.rpc("cc_activity", { p_from: from, p_to: to, p_project: proj, p_kind: kind }), D.q("cc_client_sessions", `last_seen=gte.${new Date(Date.now() - 864e5).toISOString()}&select=id,parent,project_id,source,ua,created_at,last_seen,last_active,last_page,active_seconds,left_at,ended_at,revoked_at,expires_at&order=last_seen.desc&limit=400` + (proj ? "&project_id=eq." + proj : ""))]);
+        return { ...st, live };
+      },
+      "GET actions": async (c) => {
+        let p = c.query, w = `order=created_at.desc,id.desc&offset=${Math.max(0, Number(p.get("offset")) || 0)}&limit=61`;
+        if (p.get("from") && (w += "&created_at=gte." + date(p.get("from"), "D\xE9but")), p.get("to") && (w += "&created_at=lt." + dayOf(Date.parse(date(p.get("to"), "Fin")) + DAYMS)), p.get("project") && (w += p.get("project") === "221" ? "&project_id=is.null" : "&project_id=eq." + id(p.get("project"))), p.get("kind") && (w += "&kind=eq." + pick(p.get("kind"), Act.KINDS, "Type")), p.get("q")) {
+          let q = String(p.get("q")).replace(/[^\p{L}\p{N} .-]/gu, "").slice(0, 60);
+          q && (w += `&or=(item.ilike.*${D.e(q)}*,object.ilike.*${D.e(q)}*)`);
+        }
+        let l = await D.q("cc_actions", w);
+        return { actions: l.slice(0, 60), suite: l.length > 60 };
+      },
+      "GET presence": async (c) => {
+        let p = c.query, o = Math.max(0, Number(p.get("offset")) || 0), l = await D.q("cc_client_sessions", `parent=is.null&select=id,project_id,source,ip,ua,created_at,last_seen,last_active,active_seconds,left_at,ended_at,revoked_at,expires_at&order=created_at.desc&offset=${o}&limit=41` + (p.get("project") ? "&project_id=eq." + id(p.get("project")) : "") + (p.get("from") ? "&created_at=gte." + date(p.get("from"), "D\xE9but") : "")), kids = l.length ? await D.q("cc_client_sessions", `parent=in.(${l.slice(0, 40).map((x) => x.id).join(",")})&select=parent,last_seen,active_seconds,left_at,ended_at&limit=400`) : [];
+        return { sessions: l.slice(0, 40).map((s) => {
+          let k = kids.filter((x) => x.parent === s.id);
+          return { ...s, active_seconds: Math.max(s.active_seconds, k.reduce((a, x) => a + x.active_seconds, 0)), left_at: s.left_at || (k.length && k.every((x) => x.left_at || x.ended_at) ? k.map((x) => x.left_at || x.ended_at).sort().pop() : null) };
+        }), suite: l.length > 40 };
+      },
       "POST health/run": async (c) => {
         let only = c.body.id && c.body.id !== "plateforme", list = only ? [await shopById(c.body.id)] : c.body.id ? [] : await D.q("cc_shops", "status=in.(active,suspended)&limit=200");
         return only || await H.checkPlatform(), await runShops(list, Date.now() + 5e4), await mailNow(), c.body.id && await c.audit("sante.controle", list[0]), { count: list.length };
@@ -1583,7 +1905,7 @@ S\u2019il vous parvient, les alertes sont pr\xEAtes.` });
       },
       "GET files": async () => ({ files: await D.q("cc_files", "ready=is.true&order=created_at.desc&limit=500") }),
       "POST file/sign": async (c) => {
-        let b = c.body, s = b.project_id ? await shopById(b.project_id) : null, mime = pick(b.mime, ["image/png", "image/jpeg", "image/webp", "image/gif", "application/pdf", "text/plain", "text/csv", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"], "Type de fichier"), size = int(b.size, 1, 10485760, "Taille du fichier"), name = str(b.name, 160, "Nom", 1).replace(/[\\/\0-\x1f"<>]/g, "_"), path = (s ? s.id : "general") + "/" + crypto.randomUUID(), up = await D.signUpload(path), [f] = await D.ins("cc_files", { project_id: s ? s.id : null, name, mime, size, path, caption: str(b.caption, 300, "L\xE9gende") });
+        let b = c.body, s = b.project_id ? await shopById(b.project_id) : null, mime = pick(b.mime, ["image/png", "image/jpeg", "image/webp", "image/gif", "application/pdf", "text/plain", "text/csv", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"], "Type de fichier"), size = int(b.size, 1, 10485760, "Taille du fichier"), name = str(b.name, 160, "Nom", 1).replace(/[\\/\0-\x1f"<>]/g, "_"), path = (s ? s.id : "general") + "/" + crypto.randomUUID(), up = await D.signUpload(path), [f] = await D.ins("cc_files", { project_id: s ? s.id : null, name, mime, size, path, caption: str(b.caption, 300, "L\xE9gende"), note_id: b.note_id ? id(b.note_id) : null });
         return { file: f, upload: up };
       },
       "POST file/done": async (c) => {
@@ -1602,6 +1924,7 @@ S\u2019il vous parvient, les alertes sont pr\xEAtes.` });
         if (!f) throw fail(404, "Fichier introuvable.");
         return await D.removeFile(f.path), await D.del("cc_files", { id: f.id }), await c.audit("document.supprime", null, { nom: f.name }), {};
       },
+      "GET sante": async (c) => ({ health: (await shopById(c.query.get("id"))).health }),
       "POST comment": async (c) => {
         if (c.body.remove)
           return await D.del("cc_comments", { id: id(c.body.remove) }), {};
@@ -1789,7 +2112,7 @@ S\u2019il vous parvient, les alertes sont pr\xEAtes.` });
       } catch {
         return "";
       }
-    }), beat = (s, page) => D.upd("cc_client_sessions", { id: s.id }, { last_seen: now(), last_page: String(page || "").slice(0, 200) }), root = (s) => s.parent || s.id;
+    }), root = (s) => s.parent || s.id;
     async function newRequest(p, b) {
       if ((await D.q("cc_requests", `project_id=eq.${p.id}&created_at=gte.${new Date(Date.now() - 36e5).toISOString()}&select=id`)).length >= 5) throw fail(429, "Vous avez d\xE9j\xE0 envoy\xE9 plusieurs demandes. R\xE9essayez plus tard.");
       let [r] = await D.ins("cc_requests", { project_id: p.id, subject: str(b.subject, 160, "Objet", 1), body: str(b.body, 4e3, "Message", 1) });
@@ -1810,7 +2133,7 @@ S\u2019il vous parvient, les alertes sont pr\xEAtes.` });
       },
       "GET me": async (c) => {
         let { s, p } = await shopSession(c.cookie);
-        await beat(s, "/connexion");
+        await D.rpc("cc_beat", { p_session: s.id, p_page: "/connexion", p_active: !1 });
         let g = rightsOf(p), [messages, payments, requests] = await Promise.all([M.sync(p, root(s)), g.abonnement ? D.q("cc_payments", `project_id=eq.${p.id}&status=eq.paid&select=amount_xof,paid_on,method&order=paid_on.desc&limit=12`) : [], g.demandes ? D.q("cc_requests", `project_id=eq.${p.id}&select=subject,body,status,reply,created_at&order=created_at.desc&limit=20`) : []]), shop = pub(p);
         if (!g.abonnement) for (let k of ["plan", "price_xof", "period", "next_due", "sub_status"]) delete shop[k];
         return { shop, messages, payments, requests, rights: g, space: ((p.settings || {}).redirect || "auto") === "espace" || !p.manager_url };
@@ -1820,6 +2143,10 @@ S\u2019il vous parvient, les alertes sont pr\xEAtes.` });
         if (!p.manager_url) throw fail(400, "L\u2019adresse de votre gestionnaire n\u2019est pas encore renseign\xE9e.");
         let h = (p.health || {}).domain || {}, known = (h.data || {}).embed, embed = known === !0 || known === void 0 || Date.now() - new Date(h.at || 0) > 12e5 ? await H.canEmbed(p.manager_url) : known;
         return { next: await handoff(c.req, s, p), embed: embed !== !1, origin: new URL(p.manager_url).origin };
+      },
+      "POST beat": async (c) => {
+        let { s } = await shopSession(c.cookie);
+        return await D.rpc("cc_beat", { p_session: s.id, p_page: "/connexion", p_active: c.body.active === !0 }), {};
       },
       "POST ack": async (c) => {
         let { p } = await shopSession(c.cookie);
@@ -1853,7 +2180,16 @@ S\u2019il vous parvient, les alertes sont pr\xEAtes.` });
       },
       beat: async (c, p0) => {
         let { s, p } = await shopSession(c.body.session, p0.id);
-        return await beat(s, c.body.page), (!p0.widget_seen || Date.now() - new Date(p0.widget_seen) > 6e5) && await D.upd("cc_projects", { id: p.id }, { widget_seen: now() }), { shop: { name: p.name, sub_status: p.sub_status, days_left: p.days_left }, messages: await M.sync(p, root(s)) };
+        return await D.rpc("cc_beat", { p_session: s.id, p_page: String(c.body.page || "/").split(/[?#]/)[0].slice(0, 200), p_active: c.body.active !== !1 }), (!p0.widget_seen || Date.now() - new Date(p0.widget_seen) > 6e5) && await D.upd("cc_projects", { id: p.id }, { widget_seen: now() }), { shop: { name: p.name, sub_status: p.sub_status, days_left: p.days_left }, detail: (p.settings || {}).activite !== "simple", messages: await M.sync(p, root(s)) };
+      },
+      leave: async (c, p) => {
+        let { s } = await shopSession(c.body.session, p.id);
+        return await D.upd("cc_client_sessions", `id=in.(${[s.id, s.parent].filter(Boolean).join(",")})`, { left_at: now() }), {};
+      },
+      actions: async (c, p0) => {
+        let { s, p } = await shopSession(c.body.session, p0.id), l = [].concat(c.body.list || []).slice(0, 30), d = (p.settings || {}).activite !== "simple";
+        if ((await D.q("cc_actions", `session_id=eq.${s.id}&created_at=gte.${new Date(Date.now() - 6e4).toISOString()}&select=id&limit=200`)).length >= 200) throw fail(429, "Trop d\u2019actions en une minute.");
+        return { gardees: await Act.noter({ project_id: p.id, session_id: s.id, source: c.body.declare ? "declare" : "module", account: p.username }, l.map((x) => Act.propre(x || {}, d))) };
       },
       ack: async (c, p) => (await shopSession(c.body.session, p.id), await M.ack(p.id, c.body.ids, c.body.dismiss, c.body.read), {}),
       signal: async (c, p) => {
@@ -1916,7 +2252,7 @@ S\u2019il vous parvient, les alertes sont pr\xEAtes.` });
           });
         }
       };
-      return await step("messages", () => M.dispatch()), await step("echeances", tick), await step("plateforme", async () => (await H.checkPlatform())[0].pct), await step("boutiques", async () => {
+      return await step("messages", () => M.dispatch()), await step("echeances", tick), await step("rappels", rappels), await step("plateforme", async () => (await H.checkPlatform())[0].pct), await step("boutiques", async () => {
         let st = await settings(), lim = Date.now() - st.tasks.health_minutes * 6e4 + 6e4, l = (await D.q("cc_shops", "status=in.(active,suspended)&limit=1000")).filter((s) => !Object.values(s.health || {}).some((c) => new Date(c.at) > lim)).sort((x, y) => String((x.health.server || {}).at || "").localeCompare(String((y.health.server || {}).at || "")));
         return await runShops(l, end), l.length;
       }), await step("sauvegarde", () => Bk.daily()), await step("emails", async () => (await Mail.process(20)).sent || 0), await D.upd("cc_runs", { id: run }, { ended_at: now(), ok, detail: out }), out;
@@ -1949,6 +2285,11 @@ S\u2019il vous parvient, les alertes sont pr\xEAtes.` });
           let v = await D.one("cc_covers", { project_id: id(u.searchParams.get("id")) });
           if (!v) throw fail(404, "Aucune image.");
           return res.statusCode = 200, res.setHeader("Content-Type", v.mime), res.setHeader("Cache-Control", "private, max-age=86400"), res.setHeader("X-Content-Type-Options", "nosniff"), res.setHeader("Content-Security-Policy", "default-src 'none'"), res.end(Buffer.from(v.data, "base64"));
+        }
+        if (route === "image" && req.method === "GET") {
+          let v = await D.one("cc_images", { id: id(u.searchParams.get("id")) });
+          if (!v) throw fail(404, "Image introuvable.");
+          return res.statusCode = 200, res.setHeader("Content-Type", v.mime), res.setHeader("Cache-Control", "public, max-age=31536000, s-maxage=31536000, immutable"), res.setHeader("Access-Control-Allow-Origin", "*"), res.setHeader("Cross-Origin-Resource-Policy", "cross-origin"), res.setHeader("X-Content-Type-Options", "nosniff"), res.setHeader("Content-Security-Policy", "default-src 'none'"), res.end(Buffer.from(v.data, "base64"));
         }
         if (route === "cron") {
           if (req.method !== "POST" || !await D.rpc("cc_cron_ok", { p_key: String(req.headers["x-tache"] || "") })) throw fail(401, "Non autoris\xE9.");
@@ -2008,8 +2349,7 @@ L\u2019acc\xE8s est bloqu\xE9 15 minutes pour cette adresse.`, dedupe: k2 }), aw
         let k = req.method + " " + route;
         if (!Object.hasOwn(admin, k)) throw fail(404, "Route inconnue.");
         let audit = async (action, shop, detail) => {
-          let a = await A.admin();
-          await D.ins("cc_audit", { actor: a.identifier, action, project_id: shop ? shop.id : null, project_name: shop ? shop.name : "", detail: detail || {}, ip: A.ipOf(req) });
+          await D.ins("cc_audit", { actor: A.ME, action, project_id: shop ? shop.id : null, project_name: shop ? shop.name : "", detail: detail || {}, ip: A.ipOf(req) });
         };
         return send(res, 200, { ok: !0, ...await admin[k]({ req, res, body: b, query: u.searchParams, session, audit }) });
       } catch (e) {
@@ -2052,7 +2392,7 @@ var require_essais = __commonJS({
           await t.unsafe(s), await t`insert into public.cc_migrations (name, sha) values (${f}, ${crypto.createHash("sha256").update(s).digest("hex")})`, log("base :", f, "appliqu\xE9");
         }
       }), await sql.unsafe("notify pgrst, 'reload schema'"), await new Promise((r) => setTimeout(r, 2500));
-      let wipe = () => sql.unsafe("truncate public.cc_admins, public.cc_projects, public.cc_messages, public.cc_notifications, public.cc_logins, public.cc_emails, public.cc_recipients, public.cc_runs, public.cc_errors, public.cc_checks, public.cc_incidents, public.cc_maintenance, public.cc_backups cascade; delete from public.cc_settings where key in ('first','mail','lock','sonde')"), n = 0, last = null, ok = (l, x) => {
+      let wipe = () => sql.unsafe("truncate public.cc_admins, public.cc_projects, public.cc_messages, public.cc_notifications, public.cc_logins, public.cc_emails, public.cc_recipients, public.cc_runs, public.cc_errors, public.cc_checks, public.cc_incidents, public.cc_maintenance, public.cc_backups, public.cc_notes, public.cc_payments cascade; delete from public.cc_settings where key in ('first','mail','lock','sonde')"), n = 0, last = null, ok = (l, x) => {
         assert.ok(x, l), n++, log("r\xE9ussi :", l);
       };
       try {
@@ -2113,7 +2453,29 @@ var require_essais = __commonJS({
         ok("code absent du journal", w.n === 0);
         let b = jar();
         ok("donn\xE9es conserv\xE9es apr\xE8s une nouvelle connexion", (await b("login", { code: c3 })).status === 200 && (await b("boot")).shops.length === 1);
-        for (let t of ["cc_projects", "cc_settings", "cc_admins", "cc_emails"]) {
+        let N = rid(), no = (await a("note/save", { nouvel_id: N, title: "Essai" })).note;
+        await a("note/save", { nouvel_id: N, title: "Essai", body: "rejou\xE9" }), ok("note : cr\xE9ation rejou\xE9e sans doublon", (await a("notes")).notes.filter((x) => x.id === N).length === 1);
+        let v2 = (await a("note?id=" + N)).note;
+        await a("note/save", { id: N, rev: v2.rev, body: "A" }), ok("note : conflit d\xE9tect\xE9", (await a("note/save", { id: N, rev: v2.rev, body: "B" })).conflit === !0 && no.id === N);
+        let e1 = jar();
+        await e1("c/login", { shop: "Essai pr\xE9production", code: n1.code }), ok("pr\xE9sence enregistr\xE9e", (await e1("c/beat", { active: !0 })).status === 200);
+        let ac = await a(`activite?from=${day(-1)}&to=${day(0)}`);
+        ok("activit\xE9 : pr\xE9sence visible", ac.status === 200 && ac.live.some((x) => x.project_id === id)), ok("activit\xE9 : date de d\xE9but connue", !!ac.depuis), ok("activit\xE9 ferm\xE9e aux boutiques", (await e1(`activite?from=${day(-1)}&to=${day(0)}`)).status === 401 && (await e1("actions")).status === 401 && (await e1("notes")).status === 401);
+        let re = await a("message/save", { title: "R\xE9p\xE9t\xE9", body: "x", mode: "recurring", targets: [id], rule: { unit: "day", n: 1, tz: "Africa/Dakar" }, idem: rid() });
+        ok("programmation enregistr\xE9e" + (re.error || ""), re.status === 200), await Promise.all([1, 2, 3, 4].map(() => e1("c/me")));
+        let [dl] = await sql`select count(*)::int n from public.cc_deliveries d join public.cc_messages m on m.id = d.message_id where m.title = 'Répété'`;
+        ok("programmation sans doublon", dl.n === 1);
+        let ms = await a("messages");
+        ok("biblioth\xE8que : 28 mod\xE8les", ms.templates.length === 28);
+        let im = await a("image", { data: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" });
+        ok("image de message" + (im.error || ""), im.status === 200), await sql`delete from public.cc_images`, ok("plusieurs adresses d\u2019alerte", (await a("mail/recipients", { emails: "un@exemple.invalid, deux@exemple.invalid", kinds: ["incident"] })).ajoutees === 2 && (await a("mail")).recipients.length === 2);
+        let x2 = (await a("shop/save", { name: "\xC0 effacer", price_xof: 1e3, period: "month", next_due: day(9) })).shop;
+        await a("pay", { id: x2.id, amount: 1e3, paid_on: day(0), method: "Wave", periods: 1, idem: rid() }), ok("suppression refus\xE9e sans le nom", (await a("shop/delete", { id: x2.id, confirm: "non" })).status === 400), ok("suppression vers la corbeille", (await a("shop/delete", { id: x2.id, confirm: "\xC0 effacer" })).status === 200 && (await a("boot")).shops.length === 1);
+        let un = await a("shop/undelete", { id: x2.id });
+        ok("restauration compl\xE8te", un.status === 200 && Number(un.shop.paid_total) === 1e3), await a("shop/delete", { id: x2.id, confirm: "\xC0 effacer" }), ok("effacement d\xE9finitif", (await a("shop/purge", { id: x2.id, confirm: "\xC0 effacer" })).status === 200 && (await a("corbeille")).projets.length === 0), ok("le paiement reste dans les comptes", (await a(`payments?from=${day(-1)}&to=${day(0)}`)).payments.some((y) => y.project_name === "\xC0 effacer"));
+        let bo = await a("boot");
+        ok("lecture all\xE9g\xE9e", (await a("boot?h=" + bo.h)).same === !0);
+        for (let t of ["cc_projects", "cc_settings", "cc_admins", "cc_emails", "cc_actions", "cc_usage", "cc_images", "cc_notes"]) {
           let r = await fetch(process.env.SUPABASE_URL + "/rest/v1/" + t + "?limit=1", { headers: { apikey: process.env.SUPABASE_ANON_KEY } });
           ok("cl\xE9 publique refus\xE9e : " + t, [401, 403, 404].includes(r.status));
         }
@@ -2487,11 +2849,179 @@ revoke all on function public.cc_diag() from public, anon, authenticated; grant 
   }
 });
 
+// supabase/centre/006_perfectionnement.sql
+var require_perfectionnement = __commonJS({
+  "supabase/centre/006_perfectionnement.sql"(exports, module) {
+    module.exports = `-- 221 DIGITAL \u2014 6e \xE9tape : notes, activit\xE9 des gestionnaires, corbeille des projets, programmation, destinataires, biblioth\xE8que, vitesse. Aucune donn\xE9e supprim\xE9e.
+
+-- ---------- notes ----------
+alter table public.cc_notes drop constraint cc_notes_priority_check;
+alter table public.cc_notes add constraint cc_notes_priority_check check (priority in ('low','normal','high','urgent')),
+  add column due_at timestamptz, add column remind_at timestamptz, add column reminded_at timestamptz, add column archived_at timestamptz, add column color text not null default '' check (color = '' or color ~ '^c[1-6]$'),
+  add column done boolean not null default false, add column rev int not null default 1;
+create index on public.cc_notes (updated_at desc) where deleted_at is null;
+create index on public.cc_notes (remind_at) where remind_at is not null and reminded_at is null and deleted_at is null;
+create index on public.cc_notes (project_id);
+alter table public.cc_files add column note_id uuid references public.cc_notes(id) on delete set null;
+create index on public.cc_files (note_id) where note_id is not null; create index on public.cc_files (project_id);
+
+-- ---------- corbeille des projets : la suppression est r\xE9versible ; l'historique des paiements est toujours conserv\xE9 ----------
+alter table public.cc_projects add column deleted_at timestamptz, add column trash jsonb not null default '{}';
+alter table public.cc_payments add column project_name text not null default '';
+alter table public.cc_payments alter column project_id drop not null; alter table public.cc_payments drop constraint cc_payments_project_id_fkey;
+alter table public.cc_payments add constraint cc_payments_project_id_fkey foreign key (project_id) references public.cc_projects(id) on delete set null;
+create function public.cc_project_purge(p_id uuid) returns void language plpgsql set search_path = '' as $$
+declare n text; begin
+  select name into n from public.cc_projects where id = p_id and deleted_at is not null for update; if not found then raise exception 'Placez d''abord ce projet dans la corbeille.'; end if;
+  update public.cc_payments set project_name = n where project_id = p_id; delete from public.cc_projects where id = p_id; end $$;
+
+-- ---------- activit\xE9 des gestionnaires ----------
+alter table public.cc_client_sessions add column last_active timestamptz, add column active_seconds int not null default 0, add column left_at timestamptz;
+create index on public.cc_client_sessions (project_id, created_at desc) where parent is null;
+create index on public.cc_client_sessions (created_at desc);
+create table public.cc_actions (
+  id bigint generated always as identity primary key, project_id uuid references public.cc_projects(id) on delete cascade, session_id uuid references public.cc_client_sessions(id) on delete set null,
+  source text not null default 'module' check (source in ('module','declare','central','origine')), account text not null default '',
+  kind text not null check (kind in ('ajout','modification','suppression','autre')), object text not null default '' check (length(object) <= 60), item text not null default '' check (length(item) <= 200),
+  before jsonb, after jsonb, ok boolean not null default true, code int, page text not null default '', created_at timestamptz not null default now());
+create index on public.cc_actions (created_at desc); create index on public.cc_actions (project_id, created_at desc);
+create table public.cc_usage (project_id uuid not null references public.cc_projects(id) on delete cascade, jour date not null, heure smallint not null, page text not null, secondes int not null default 0, primary key (project_id, jour, heure, page));
+create index on public.cc_usage (jour);
+insert into public.cc_settings (key, value) values ('activite', jsonb_build_object('depuis', now())) on conflict (key) do nothing;
+
+create function public.cc_beat(p_session uuid, p_page text, p_active boolean) returns void language plpgsql set search_path = '' as $$
+declare s public.cc_client_sessions; d int; begin
+  select * into s from public.cc_client_sessions where id = p_session for update; if not found then return; end if;
+  d := case when p_active then least(60, greatest(0, extract(epoch from now() - s.last_seen)::int)) else 0 end;
+  if extract(epoch from now() - s.last_seen) > 120 then d := 0; end if;
+  update public.cc_client_sessions set last_seen = now(), left_at = null, last_page = left(p_page, 200), last_active = case when p_active then now() else last_active end, active_seconds = active_seconds + d where id = p_session;
+  if s.parent is not null then update public.cc_client_sessions set last_seen = now(), left_at = null, last_active = case when p_active then now() else last_active end where id = s.parent; end if;
+  if d > 0 then insert into public.cc_usage values (s.project_id, current_date, extract(hour from now()), left(p_page, 120), d) on conflict (project_id, jour, heure, page) do update set secondes = public.cc_usage.secondes + excluded.secondes; end if; end $$;
+
+create function public.cc_activity(p_from date, p_to date, p_project uuid default null, p_kind text default null) returns jsonb language sql stable set search_path = '' as $$
+with a as (select * from public.cc_actions where created_at >= p_from and created_at < p_to + 1 and (p_project is null or project_id = p_project) and (p_kind is null or kind = p_kind)),
+ c as (select * from public.cc_client_sessions where parent is null and created_at >= p_from and created_at < p_to + 1 and (p_project is null or project_id = p_project)),
+ u as (select * from public.cc_usage where jour between p_from and p_to and (p_project is null or project_id = p_project)),
+ da as (select created_at::date d, count(*) filter (where kind = 'ajout') ajouts, count(*) filter (where kind = 'modification') modifications, count(*) filter (where kind = 'suppression') suppressions, count(*) filter (where kind = 'autre') autres from a where ok group by 1),
+ dc as (select created_at::date d, count(*) n from c group by 1), du as (select jour d, sum(secondes) s from u group by 1)
+select jsonb_build_object(
+ 'serie', (select jsonb_agg(jsonb_build_object('d', g::date, 'ajouts', coalesce(da.ajouts, 0), 'modifications', coalesce(da.modifications, 0), 'suppressions', coalesce(da.suppressions, 0), 'autres', coalesce(da.autres, 0), 'connexions', coalesce(dc.n, 0), 'minutes', round(coalesce(du.s, 0) / 60.0)) order by g)
+   from generate_series(p_from::timestamp, p_to::timestamp, interval '1 day') g left join da on da.d = g::date left join dc on dc.d = g::date left join du on du.d = g::date),
+ 'boutiques', (select coalesce(jsonb_agg(to_jsonb(t)), '[]') from (select p.id, p.name, p.widget_seen, p.status, coalesce(x.ajouts, 0) ajouts, coalesce(x.produits, 0) produits, coalesce(x.modifications, 0) modifications, coalesce(x.suppressions, 0) suppressions, coalesce(x.echecs, 0) echecs, x.derniere, coalesce(y.n, 0) connexions, coalesce(z.s, 0) secondes
+     from public.cc_projects p
+     left join (select project_id, count(*) filter (where kind = 'ajout' and ok) ajouts, count(*) filter (where kind = 'ajout' and ok and object = 'produits') produits, count(*) filter (where kind = 'modification' and ok) modifications, count(*) filter (where kind = 'suppression' and ok) suppressions, count(*) filter (where not ok) echecs, max(created_at) derniere from a group by 1) x on x.project_id = p.id
+     left join (select project_id, count(*) n from c group by 1) y on y.project_id = p.id left join (select project_id, sum(secondes) s from u group by 1) z on z.project_id = p.id
+     where p.deleted_at is null and p.status in ('active','suspended') and (p_project is null or p.id = p_project)) t),
+ 'objets', (select coalesce(jsonb_agg(to_jsonb(t)), '[]') from (select object objet, count(*) n from a where ok and object <> '' group by 1 order by 2 desc limit 10) t),
+ 'pages', (select coalesce(jsonb_agg(to_jsonb(t)), '[]') from (select page, sum(secondes) s from u group by 1 order by 2 desc limit 10) t),
+ 'heures', (select coalesce(jsonb_agg(to_jsonb(t)), '[]') from (select extract(isodow from jour)::int j, heure h, sum(secondes) s from u group by 1, 2) t),
+ 'central', (select count(*) from a where project_id is null),
+ 'duree', (select coalesce(round(avg(active_seconds)), 0) from public.cc_client_sessions where created_at >= p_from and created_at < p_to + 1 and active_seconds > 0 and (p_project is null or project_id = p_project)),
+ 'depuis', (select value->>'depuis' from public.cc_settings where key = 'activite')) $$;
+
+-- ---------- communication : programmation pr\xE9cise, nouvelles conditions, images ----------
+alter table public.cc_messages drop constraint cc_messages_mode_check, drop constraint cc_messages_days_before_check;
+alter table public.cc_messages add constraint cc_messages_mode_check check (mode in ('now','scheduled','recurring','daily','every_10_days','each_login','on_signup','before_due','overdue','inactive','incident')),
+  add constraint cc_messages_days_before_check check (days_before between 1 and 365), add column rule jsonb not null default '{}', add column category text not null default '';
+create index on public.cc_deliveries (created_at desc); create index on public.cc_deliveries (message_id);
+create function public.cc_campaigns() returns jsonb language sql stable set search_path = '' as $$
+select jsonb_build_object('messages', (select coalesce(jsonb_object_agg(message_id, jsonb_build_object('remis', n, 'vus', v, 'fermes', f, 'dernier', d)), '{}') from (select message_id, count(*) n, count(shown_at) v, count(dismissed_at) f, max(shown_at) d from public.cc_deliveries group by 1) t),
+ 'jours', (select coalesce(jsonb_agg(jsonb_build_object('d', g::date, 'remis', coalesce(r.n, 0), 'vus', coalesce(v.n, 0)) order by g), '[]') from generate_series(current_date - 29, current_date, interval '1 day') g
+   left join (select created_at::date d, count(*) n from public.cc_deliveries where created_at >= current_date - 29 group by 1) r on r.d = g::date left join (select shown_at::date d, count(*) n from public.cc_deliveries where shown_at >= current_date - 29 group by 1) v on v.d = g::date)) $$;
+create table public.cc_images (id uuid primary key default gen_random_uuid(), mime text not null check (mime in ('image/webp','image/jpeg','image/png')), data text not null check (length(data) <= 400000), created_at timestamptz not null default now());
+alter table public.cc_templates drop constraint cc_templates_category_check;
+alter table public.cc_templates add constraint cc_templates_category_check check (category in ('Annonces','Tarifs','Maintenance','Nouveaut\xE9s','Alertes','F\xE9licitations','Commercial','Compte \xE0 rebours','Minimaliste','\xC9l\xE9gant'));
+
+-- ---------- alertes : chaque adresse a son nom et ses choix ----------
+alter table public.cc_recipients add column name text not null default '' check (length(name) <= 80), add column critical boolean not null default true;
+do $$ begin if to_regprocedure('public.cc_watchdog()') is not null then
+  execute replace(pg_get_functiondef('public.cc_watchdog()'::regprocedure), 'from public.cc_recipients where active loop', 'from public.cc_recipients where active and critical loop'); end if; end $$;
+
+-- ---------- vitesse : dernier contr\xF4le lu directement par l'index, sans trier tout l'historique ----------
+create or replace view public.cc_shops with (security_invoker = true) as
+select p.id, p.slug, p.name, p.owner_name, p.email, p.phone, p.username, (p.access_hash is not null) has_code, p.access_set_at, p.access_status, p.public_key, p.site_url, p.manager_url,
+  p.status, p.status_reason, p.plan, p.price_xof, p.period, p.start_date, p.next_due, p.created_on, p.github_owner, p.github_repo, p.db_kind, p.db_url, p.db_public_key,
+  p.vercel_project, p.vercel_team, p.vercel_url, p.notes, p.settings, p.widget_seen, p.created_at, p.updated_at, p.closed_at,
+  case when p.status in ('closed','archived') then 'resilie' when p.status = 'suspended' then 'suspendu' when p.period = 'free' or p.price_xof = 0 then 'gratuit'
+       when p.next_due < current_date then 'retard' when p.next_due is null or p.next_due <= current_date + 7 or pay.last_paid is null then 'attente' else 'paye' end sub_status,
+  p.next_due - current_date days_left, pay.last_paid, coalesce(pay.total, 0)::bigint paid_total, coalesce(pay.n, 0)::int paid_count,
+  case when p.status in ('active','suspended') and p.period <> 'free' then public.cc_missed(p.next_due, p.period) * p.price_xof::bigint else 0 end late_amount,
+  coalesce(onl.n, 0)::int online, lg.created_at last_login, ls.last_seen,
+  (select coalesce(jsonb_object_agg(k.kind, jsonb_build_object('hint', k.hint, 'updated_at', k.updated_at)), '{}') from public.cc_secrets k where k.project_id = p.id) secrets,
+  (select coalesce(jsonb_object_agg(c.target, jsonb_build_object('status', c.status, 'detail', c.detail, 'latency', c.latency, 'data', c.data, 'at', c.created_at, 'parts', c.parts, 'pct', c.pct)), '{}')
+     from unnest(array['github','database','vercel','domain','server']) t(k) cross join lateral (select * from public.cc_checks where project_id = p.id and target = t.k order by created_at desc limit 1) c) health,
+  (select count(*)::int from public.cc_incidents i where i.project_id = p.id and i.closed_at is null) open_incidents,
+  coalesce(onl.a, 0)::int active_now, ls.left_at
+from public.cc_projects p
+left join lateral (select max(paid_on) last_paid, sum(amount_xof) total, count(*) n from public.cc_payments where project_id = p.id and status = 'paid') pay on true
+left join lateral (select count(distinct coalesce(parent, id)) n, count(distinct coalesce(parent, id)) filter (where last_active > now() - interval '3 minutes') a from public.cc_client_sessions where project_id = p.id and last_seen > now() - interval '90 seconds' and left_at is null and ended_at is null and revoked_at is null and expires_at > now()) onl on true
+left join lateral (select created_at from public.cc_client_sessions where project_id = p.id and parent is null order by created_at desc limit 1) lg on true
+left join lateral (select last_seen, left_at from public.cc_client_sessions where project_id = p.id order by last_seen desc limit 1) ls on true
+where p.deleted_at is null;
+
+-- statistiques : un seul passage par table au lieu d'une lecture par jour
+create or replace function public.cc_stats(p_from date, p_to date, p_grain text, p_project uuid default null) returns jsonb language sql stable set search_path = '' as $$
+with b as (select g::date d from generate_series(date_trunc(p_grain, p_from::timestamp), p_to::timestamp, ('1 ' || p_grain)::interval) g),
+ v as (select date_trunc(p_grain, created_at)::date d, project_id, visitor, path from public.cc_visits where created_at >= date_trunc(p_grain, p_from::timestamp) and created_at < p_to + 1 and (p_project is null or project_id = p_project)),
+ c as (select date_trunc(p_grain, created_at)::date d, project_id, created_at, last_seen, active_seconds from public.cc_client_sessions where parent is null and created_at >= date_trunc(p_grain, p_from::timestamp) and created_at < p_to + 1 and (p_project is null or project_id = p_project)),
+ vd as (select d, count(*) n, count(distinct (project_id, visitor)) u from v group by 1), cd as (select d, count(*) n from c group by 1),
+ vp as (select project_id, count(*) n, count(distinct visitor) u from v group by 1), cp as (select project_id, count(*) n from c group by 1)
+select jsonb_build_object(
+ 'series', (select coalesce(jsonb_agg(jsonb_build_object('d', b.d, 'visits', coalesce(vd.n, 0), 'visitors', coalesce(vd.u, 0), 'logins', coalesce(cd.n, 0)) order by b.d), '[]') from b left join vd on vd.d = b.d left join cd on cd.d = b.d),
+ 'visits', (select count(*) from v), 'visitors', (select count(distinct (project_id, visitor)) from v), 'logins', (select count(*) from c),
+ 'avg_minutes', (select coalesce(round(avg(extract(epoch from last_seen - created_at)) / 60, 1), 0) from c),
+ 'shops', (select coalesce(jsonb_agg(to_jsonb(t) order by t.visits desc, t.logins desc), '[]') from (select p.id, p.name, coalesce(vp.n, 0) visits, coalesce(vp.u, 0) visitors, coalesce(cp.n, 0) logins from public.cc_projects p left join vp on vp.project_id = p.id left join cp on cp.project_id = p.id
+    where p.status <> 'archived' and p.deleted_at is null and (p_project is null or p.id = p_project)) t),
+ 'pages', (select coalesce(jsonb_agg(to_jsonb(t)), '[]') from (select path, count(*) n from v group by 1 order by 2 desc limit 8) t)) $$;
+create index if not exists cc_visits_created on public.cc_visits (created_at);
+
+-- ---------- biblioth\xE8que : les exemples jamais modifi\xE9s laissent la place aux nouveaux ----------
+update public.cc_templates set deleted_at = now() where builtin and not favorite and deleted_at is null and updated_at = created_at;
+insert into public.cc_templates (name, category, title, body, design, builtin) values
+('Annonce illustr\xE9e', 'Annonces', 'Une nouvelle importante', 'Bonjour {{boutique}}, voici ce qui change dans votre espace cette semaine.', '{"format": "standard", "position": "centre", "bg": "#FFFFFF", "fg": "#0E1526", "accent": "#2F6BFF", "art": "megaphone", "place": "haut", "logo": "", "v": 6}', true),
+('Bandeau encre', 'Annonces', '\xC0 noter', 'Une information courte, visible en haut du gestionnaire.', '{"format": "bandeau", "position": "haut", "bg": "#0B1122", "bg2": "#16275C", "fg": "#FFFFFF", "accent": "#2BC4EC", "logo": "221", "v": 6}', true),
+('Grande annonce 221', 'Annonces', 'Un message de 221 Digital', 'Bonjour {{boutique}}, prenez une minute pour lire ce message.', '{"format": "grand", "position": "centre", "bg": "#0B1122", "bg2": "#1B3A9C", "fg": "#FFFFFF", "accent": "#2BC4EC", "logo": "221", "police": "titre", "titre": "grand", "v": 6}', true),
+('Annonce en deux colonnes', 'Annonces', 'Le programme du mois', 'Bonjour {{boutique}}, retrouvez les dates \xE0 retenir et pr\xE9parez vos prochaines actions.', '{"format": "grand", "position": "centre", "bg": "#F4F7FF", "fg": "#0E1526", "accent": "#4B5BE6", "art": "calendrier", "place": "cote", "logo": "", "v": 6}', true),
+('Message sobre', 'Minimaliste', 'Un mot pour vous', 'Bonjour {{boutique}}, ce message ne demande aucune action de votre part.', '{"format": "compact", "position": "droite", "bg": "#FFFFFF", "fg": "#0E1526", "accent": "#0E1526", "radius": 12, "logo": "", "v": 6}', true),
+('Filet de couleur', 'Minimaliste', 'Information', 'Votre espace a \xE9t\xE9 mis \xE0 jour. Vos donn\xE9es n\u2019ont pas chang\xE9.', '{"format": "compact", "position": "droite", "bg": "#FFFFFF", "fg": "#0E1526", "accent": "#0C9A6B", "radius": 8, "bord": "fil", "logo": "", "v": 6}', true),
+('Page blanche', 'Minimaliste', 'Une seule chose \xE0 retenir', '\xC9crivez ici votre message essentiel, sans rien autour.', '{"format": "grand", "position": "centre", "bg": "#FFFFFF", "fg": "#0E1526", "accent": "#0E1526", "radius": 2, "align": "center", "police": "titre", "titre": "grand", "logo": "", "v": 6}', true),
+('Invitation', '\xC9l\xE9gant', 'Vous \xEAtes invit\xE9', 'Cher client, nous serions heureux de vous compter parmi nous.', '{"format": "grand", "position": "centre", "bg": "#FBF7EF", "fg": "#2B2418", "accent": "#A9822F", "radius": 6, "align": "center", "police": "classique", "bord": "double", "titre": "grand", "logo": "", "v": 6}', true),
+('Nuit et or', '\xC9l\xE9gant', 'Avec nos remerciements', 'Bonjour {{boutique}}, merci pour votre confiance tout au long de l\u2019ann\xE9e.', '{"format": "grand", "position": "centre", "bg": "#14110B", "bg2": "#2A2213", "fg": "#F6EBD2", "accent": "#D4AF61", "radius": 10, "align": "center", "police": "classique", "bord": "cadre", "logo": "", "v": 6}', true),
+('Rappel d\u2019\xE9ch\xE9ance', 'Tarifs', 'Votre abonnement arrive \xE0 \xE9ch\xE9ance', 'Bonjour {{boutique}}, votre abonnement de {{montant}} arrive \xE0 \xE9ch\xE9ance le {{echeance}}. Merci de pr\xE9voir son renouvellement.', '{"format": "standard", "position": "droite", "bg": "#FFF8EC", "fg": "#3D2A08", "accent": "#D9731A", "art": "calendrier", "place": "icone", "logo": "", "v": 6}', true),
+('\xC9ch\xE9ance avec compteur', 'Compte \xE0 rebours', 'Il reste peu de temps', 'Bonjour {{boutique}}, votre abonnement se termine le {{echeance}}.', '{"format": "standard", "position": "centre", "bg": "#FFFFFF", "fg": "#0E1526", "accent": "#D9731A", "art": "sablier", "place": "haut", "logo": "", "align": "center", "compte": 1, "cd": "pleins", "cdsrc": "echeance", "v": 6}', true),
+('Paiement en retard', 'Tarifs', 'Votre r\xE8glement est attendu', 'Votre \xE9ch\xE9ance du {{echeance}} n\u2019est pas encore r\xE9gl\xE9e. Merci de proc\xE9der au renouvellement de votre abonnement.', '{"format": "grand", "position": "centre", "bg": "#FFFFFF", "fg": "#0E1526", "accent": "#C22745", "art": "carte", "place": "cote-droit", "logo": "221", "v": 6}', true),
+('Nouveaux tarifs', 'Tarifs', 'Nos tarifs \xE9voluent', 'Bonjour {{boutique}}, voici les nouveaux tarifs et leur date d\u2019application.', '{"format": "standard", "position": "centre", "bg": "#EEF1FF", "fg": "#1B2050", "accent": "#4B5BE6", "art": "graphique", "place": "haut", "logo": "", "v": 6}', true),
+('Maintenance pr\xE9vue', 'Maintenance', 'Maintenance programm\xE9e', 'Une intervention est pr\xE9vue. Votre site reste en ligne.', '{"format": "bandeau", "position": "haut", "bg": "#FFE9C7", "fg": "#4F3003", "accent": "#B85C00", "art": "outils", "logo": "", "v": 6}', true),
+('Maintenance avec compteur', 'Maintenance', 'Nous revenons tr\xE8s vite', 'Votre gestionnaire est en cours d\u2019am\xE9lioration. Merci d\u2019attendre la fin du compteur avant de modifier vos produits.', '{"format": "grand", "position": "plein", "bg": "#0B1122", "bg2": "#12305A", "fg": "#FFFFFF", "accent": "#F2A33A", "art": "outils", "place": "icone", "align": "center", "police": "titre", "titre": "grand", "logo": "", "compte": 1, "cd": "cercles", "cdfin": "masquer", "v": 6}', true),
+('Interruption programm\xE9e', 'Compte \xE0 rebours', 'Interruption dans', 'Enregistrez votre travail avant la fin du compteur.', '{"format": "bandeau", "position": "haut", "bg": "#7A1330", "bg2": "#B52147", "fg": "#FFFFFF", "accent": "#FFD2DC", "logo": "", "compte": 1, "cdfin": "masquer", "v": 6}', true),
+('Nouvelle fonction', 'Nouveaut\xE9s', 'Du nouveau dans votre gestionnaire', 'D\xE9couvrez la nouvelle fonction disponible d\xE8s maintenant.', '{"format": "standard", "position": "droite", "bg": "#E6FAF4", "fg": "#0B3B32", "accent": "#0C9A6B", "art": "fusee", "place": "haut", "logo": "", "ruban": "Nouveau", "v": 6}', true),
+('Lancement', 'Nouveaut\xE9s', 'C\u2019est en ligne', 'Bonjour {{boutique}}, votre nouvelle page est publi\xE9e. Prenez un instant pour la d\xE9couvrir.', '{"format": "grand", "position": "centre", "bg": "#2B1766", "bg2": "#6D3BE0", "fg": "#FFFFFF", "accent": "#FFC94D", "art": "fusee", "place": "cote", "police": "titre", "titre": "grand", "logo": "", "v": 6}', true),
+('Le conseil', 'Nouveaut\xE9s', 'Le conseil de la semaine', 'Des photos claires sur fond uni aident vos clients \xE0 choisir plus vite.', '{"format": "compact", "position": "gauche", "bg": "#FFFBE6", "fg": "#3A3000", "accent": "#C99A00", "art": "idee", "place": "icone", "logo": "", "v": 6}', true),
+('Alerte importante', 'Alertes', 'Action n\xE9cessaire', 'Bonjour {{boutique}}, un point demande votre attention rapidement.', '{"format": "standard", "position": "centre", "bg": "#FFFFFF", "fg": "#4A0D1B", "accent": "#D32F4C", "art": "alerte", "place": "icone", "bord": "fil", "logo": "", "v": 6}', true),
+('Bandeau rouge', 'Alertes', 'Attention', 'Un incident est en cours. Nous vous tenons inform\xE9 ici.', '{"format": "bandeau", "position": "haut", "bg": "#C22745", "fg": "#FFFFFF", "accent": "#FFFFFF", "art": "alerte", "logo": "", "v": 6}', true),
+('S\xE9curit\xE9 du compte', 'Alertes', 'Prot\xE9gez votre acc\xE8s', 'Ne partagez jamais votre code. 221 Digital ne vous le demandera pas par message.', '{"format": "standard", "position": "centre", "bg": "#0C2A3A", "bg2": "#0E4A5C", "fg": "#FFFFFF", "accent": "#38C6DE", "art": "bouclier", "place": "cote", "logo": "", "v": 6}', true),
+('F\xE9licitations', 'F\xE9licitations', 'Bravo {{boutique}} !', 'Votre boutique franchit une belle \xE9tape. Merci de votre confiance.', '{"format": "grand", "position": "centre", "bg": "#073B2F", "bg2": "#0F7A5C", "fg": "#FFFFFF", "accent": "#FFD05C", "art": "coupe", "place": "haut", "align": "center", "police": "titre", "logo": "", "v": 6}', true),
+('Bienvenue', 'F\xE9licitations', 'Bienvenue chez 221 Digital', 'Bonjour {{boutique}}, votre espace est pr\xEAt. \xC9crivez-nous depuis ce menu d\xE8s que vous avez une question.', '{"format": "grand", "position": "centre", "bg": "#FFFFFF", "fg": "#0E1526", "accent": "#2F6BFF", "art": "boutique", "place": "cote-droit", "logo": "221", "v": 6}', true),
+('Merci', 'F\xE9licitations', 'Merci', 'Un an ensemble : merci {{proprietaire}} pour votre fid\xE9lit\xE9.', '{"format": "compact", "position": "droite", "bg": "#FFF0F5", "fg": "#4B1029", "accent": "#E0457B", "art": "coeur", "place": "icone", "logo": "", "v": 6}', true),
+('Promotion avec compteur', 'Commercial', 'L\u2019offre se termine bient\xF4t', 'Bonjour {{boutique}}, profitez de cette proposition r\xE9serv\xE9e \xE0 nos clients.', '{"format": "grand", "position": "centre", "bg": "#FFE14D", "fg": "#1C1600", "accent": "#1C1600", "art": "cadeau", "place": "cote", "police": "titre", "titre": "grand", "logo": "", "ruban": "Offre", "compte": 1, "cd": "pleins", "cdfin": "masquer", "v": 6}', true),
+('Offre signature', 'Commercial', 'Une offre pour votre boutique', 'Bonjour {{boutique}}, d\xE9couvrez un service choisi pour faire grandir vos ventes.', '{"format": "grand", "position": "droite", "bg": "#121A3A", "bg2": "#3A2380", "fg": "#FFFFFF", "accent": "#A98BFF", "art": "graphique", "place": "fond", "voile": 35, "logo": "221", "v": 6}', true),
+('Id\xE9e discr\xE8te', 'Commercial', 'Une id\xE9e pour vous', 'Un service compl\xE9mentaire peut vous faire gagner du temps.', '{"format": "compact", "position": "gauche", "bg": "#FFFFFF", "fg": "#0E1526", "accent": "#8B5CF6", "art": "livraison", "place": "haut", "logo": "", "v": 6}', true);
+
+do $$ declare t text; f record; begin
+  foreach t in array array['cc_actions','cc_usage','cc_images'] loop execute format('alter table public.%I enable row level security', t); execute format('revoke all on public.%I from anon, authenticated, public', t); execute format('grant select, insert, update, delete on public.%I to service_role', t); end loop;
+  revoke all on public.cc_shops from anon, authenticated, public; grant select on public.cc_shops to service_role;
+  for f in select p.oid::regprocedure sig from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname in ('cc_project_purge','cc_beat','cc_activity','cc_stats','cc_campaigns') loop
+    execute format('revoke all on function %s from public, anon, authenticated', f.sig); execute format('grant execute on function %s to service_role', f.sig); end loop; end $$;
+grant usage on all sequences in schema public to service_role;
+`;
+  }
+});
+
 // tests/preproduction/entree.js
 var require_entree = __commonJS({
   "tests/preproduction/entree.js"(exports, module) {
     var { essais } = require_essais();
-    module.exports.lancer = (sql, ref) => essais(sql, [["001_centre.sql", require_centre2()], ["002_alertes_communication.sql", require_alertes_communication()], ["004_connexion_un_code.sql", require_connexion_un_code()], ["005_espace_travail.sql", require_espace_travail()]], ref);
+    module.exports.lancer = (sql, ref) => essais(sql, [["001_centre.sql", require_centre2()], ["002_alertes_communication.sql", require_alertes_communication()], ["004_connexion_un_code.sql", require_connexion_un_code()], ["005_espace_travail.sql", require_espace_travail()], ["006_perfectionnement.sql", require_perfectionnement()]], ref);
   }
 });
 export default require_entree();

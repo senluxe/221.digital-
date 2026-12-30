@@ -32,11 +32,13 @@ export function adapter(img, sombre) {
   const { data: d, width: w, height: h } = img, n = w * h, L = sombre ? lum(10, 15, 32) : 1, K = new Uint8Array(n), T = new Map(); let vus = 0, faibles = 0;   // K : 1 = à changer (neutre illisible), 2 = neutre opposé, 3 = autre
   const infos = (i) => { const k = (d[i] << 16) | (d[i + 1] << 8) | d[i + 2]; let v = T.get(k); if (!v) { const [t, s, l] = hsl(d[i], d[i + 1], d[i + 2]), vif = s * (1 - Math.abs(2 * l - 1)), y = lum(d[i], d[i + 1], d[i + 2]); v = { t, s, l, y, gris: Math.max(0, Math.min(1, (0.26 - vif) / 0.12)), c: (Math.max(y, L) + 0.05) / (Math.min(y, L) + 0.05) }; T.set(k, v); } return v; };
   for (let p = 0; p < n; p++) { if (d[p * 4 + 3] < 40) continue; const v = infos(p * 4); if (d[p * 4 + 3] > 127) { vus++; if (v.c < (sombre ? 2.2 : 1.25)) faibles++; } K[p] = v.gris < 0.5 ? 3 : (sombre ? v.l < 0.5 : v.l > 0.5) ? 1 : 2; }
-  if (!vus || faibles / vus < (sombre ? 0.02 : 0.35)) return { img, change: false };
+  if (!vus || faibles / vus < (sombre ? 0.02 : 0.12)) return { img, change: false };
   const suit = new Uint8Array(n), vu = new Uint8Array(n), P = new Int32Array(n);
   for (let q = 0; q < n; q++) { if (K[q] !== 2 || vu[q]) continue; let t = 0, f = 0, a = 0, b = 0; P[t++] = q; vu[q] = 1; while (f < t) { const p = P[f++], x = p % w; for (const z of [x ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w < n ? p + w : -1]) { if (z < 0) continue; if (K[z] === 2) { if (!vu[z]) { vu[z] = 1; P[t++] = z; } } else if (K[z] === 1) a++; else b++; } } if (a > b) for (let k = 0; k < t; k++) suit[P[k]] = 1; }
+  /* Fond clair : un blanc posé sur une couleur reste blanc ; seul un blanc au contact du vide est assombri */
+  const garde = new Uint8Array(n); if (!sombre) { vu.fill(0); for (let q = 0; q < n; q++) { if (K[q] !== 1 || vu[q]) continue; let t = 0, f = 0, vide = 0, plein = 0; P[t++] = q; vu[q] = 1; while (f < t) { const p = P[f++], x = p % w; for (const z of [x ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w < n ? p + w : -1]) { if (z < 0 || !K[z] || (K[z] !== 1 && d[z * 4 + 3] < 215)) vide++; else if (K[z] === 1) { if (!vu[z]) { vu[z] = 1; P[t++] = z; } } else plein++; } } if (vide * 2 < plein) for (let k = 0; k < t; k++) garde[P[k]] = 1; } }
   const o = new Uint8ClampedArray(d); for (let p = 0; p < n; p++) {
-    const i = p * 4; if (!d[i + 3]) continue; const v = infos(i), g = K[p] === 2 && !suit[p] ? 0 : v.gris, inv = rvb([v.t, v.s * 0.6, 1 - v.l]), rel = sombre ? Math.max(0, (0.1 - v.y) / 0.1) * 0.36 : 0, vf = rel ? rvb([v.t, Math.min(v.s, 0.92), Math.min(0.8, v.l + rel)]) : [d[i], d[i + 1], d[i + 2]]; for (let k = 0; k < 3; k++) o[i + k] = Math.round(inv[k] * g + vf[k] * (1 - g));
+    const i = p * 4; if (!d[i + 3]) continue; const v = infos(i), g = garde[p] || K[p] === 2 && !suit[p] ? 0 : v.gris, inv = rvb([v.t, v.s * 0.6, 1 - v.l]), rel = sombre ? Math.max(0, (0.1 - v.y) / 0.1) * 0.36 : 0, vf = rel ? rvb([v.t, Math.min(v.s, 0.92), Math.min(0.8, v.l + rel)]) : [d[i], d[i + 1], d[i + 2]]; for (let k = 0; k < 3; k++) o[i + k] = Math.round(inv[k] * g + vf[k] * (1 - g));
   }
   return { img: { data: o, width: w, height: h }, change: true };
 }

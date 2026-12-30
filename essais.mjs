@@ -74,6 +74,17 @@ var require_auth = __commonJS({
       let c = String(code || "");
       return c.length < min ? `Le code doit contenir au moins ${min} caract\xE8res.` : c.length > 200 ? "Code trop long." : new Set(c).size < 5 ? "Code trop simple." : "";
     }
+    var suite = (c) => [1, -1].some((s) => [...c].every((x, i) => !i || (Number(x) - Number(c[i - 1]) + 10) % 10 === (s + 10) % 10));
+    function weakNum(code) {
+      let c = String(code || "");
+      return /^\d+$/.test(c) ? c.length < 6 ? "Le code doit contenir au moins 6 chiffres." : c.length > 20 ? "Code trop long : 20 chiffres maximum." : new Set(c).size < 4 || suite(c) || /^(\d{2,5})\1+$/.test(c) ? "Code trop facile \xE0 deviner : \xE9vitez les suites et les r\xE9p\xE9titions." : "" : "Le code est compos\xE9 uniquement de chiffres.";
+    }
+    function genNum(n = 8) {
+      for (; ; ) {
+        let c = Array.from({ length: n }, () => crypto.randomInt(10)).join("");
+        if (!weakNum(c)) return c;
+      }
+    }
     function weakAdmin(code) {
       let c = String(code || ""), w = weak(c, 12);
       return w || (!/\p{L}/u.test(c) || !/\d/.test(c) ? "M\xE9langez des lettres et des chiffres." : /221\W*digital|azerty|qwerty|password|motdepasse|12345/i.test(c) ? "Ce code est trop facile \xE0 deviner." : "");
@@ -135,7 +146,7 @@ var require_auth = __commonJS({
     var fresh = (s) => {
       if (Date.now() - new Date(s.reauth_at) > 6e5) throw D.fail(403, "Confirmez votre code pour cette action sensible.", "reauth");
     };
-    module.exports = { sha, token, hashCode, verifyCode, genCode, weak, weakAdmin, ME, slow, ipOf, uaOf, cookies, setCookie, guard, log, admin, openAdmin, loginAdmin, adminSession, sameOrigin, fresh, C_ADMIN, C_SHOP, DUMMY };
+    module.exports = { sha, token, hashCode, verifyCode, genCode, genNum, weakNum, weak, weakAdmin, ME, slow, ipOf, uaOf, cookies, setCookie, guard, log, admin, openAdmin, loginAdmin, adminSession, sameOrigin, fresh, C_ADMIN, C_SHOP, DUMMY };
   }
 });
 
@@ -261,7 +272,7 @@ var require_health = __commonJS({
       return sum([a, c, w], data);
     }
     async function database(p, secret) {
-      if (p.db_kind === "none") return sum([P("connexion", "Connexion", "none", "Base non renseign\xE9e")]);
+      if (!["supabase", "neon"].includes(p.db_kind)) return sum([P("connexion", "Connexion", "none", { none: "Aucune base d\xE9clar\xE9e", blob: "Donn\xE9es gard\xE9es dans Vercel Blob : non contr\xF4lable sans acc\xE8s au projet", shopify: "Base g\xE9r\xE9e par Shopify : non contr\xF4lable", autre: "Base non prise en charge par les contr\xF4les" }[p.db_kind] || "Base \xE0 renseigner")]);
       let tables = ((p.settings || {}).tables || []).slice(0, 8);
       if (p.db_kind === "neon") {
         if (!secret) return sum([P("connexion", "Connexion", "none", "Cha\xEEne de connexion absente")]);
@@ -285,13 +296,17 @@ var require_health = __commonJS({
         return sum(out, { engine: "Neon" });
       }
       let key = secret || p.db_public_key;
-      if (!p.db_url || !key) return sum([P("connexion", "Connexion", "none", p.db_url ? "Cl\xE9 de la base absente" : "URL de la base absente")]);
+      if (!p.db_url) return sum([P("connexion", "Connexion", "none", "URL de la base absente")]);
       let u;
       try {
         u = await safeUrl(p.db_url);
       } catch (e) {
         return sum([P("connexion", "Connexion", "bad", safe(e), "critical")]);
       }
+      if (!key) return sum([await part("api", "Adresse de la base", async () => {
+        let r = await get(u.origin + "/auth/v1/health", {});
+        return r.status < 500 ? "L\u2019adresse r\xE9pond" : P("api", "Adresse de la base", "bad", code(r.status));
+      }, "critical"), P("lecture", "Lecture des donn\xE9es", "none", "Cl\xE9 absente : contenu non v\xE9rifi\xE9")], { engine: "Supabase", sans_cle: !0 });
       let h = { apikey: key, Authorization: "Bearer " + key }, list = [
         part("api", "Connexion \xE0 la base", async () => {
           let r = await get(u.origin + "/rest/v1/" + (tables[0] ? D.e(tables[0].table) : "") + "?limit=1&select=*", h);
@@ -721,7 +736,7 @@ var require_mail = __commonJS({
 var require_backup = __commonJS({
   "lib/centre/backup.js"(exports, module) {
     "use strict";
-    var crypto = __require("node:crypto"), D = require_db(), T = [["cc_projects", "id", ["access_hash", "access_vault"]], ["cc_payments", "id"], ["cc_templates", "id"], ["cc_messages", "id"], ["cc_notes", "id"], ["cc_comments", "id"], ["cc_requests", "id"], ["cc_maintenance", "id"], ["cc_recipients", "id"], ["cc_accounts", "id", ["vault_id", "hint"]], ["cc_reminders", "id"], ["cc_covers", "project_id"], ["cc_images", "id"], ["cc_settings", "key"], ["cc_incidents", "id", [], "&limit=2000&order=opened_at.desc"]], HIDE = ["first", "mail", "sonde"];
+    var crypto = __require("node:crypto"), D = require_db(), T = [["cc_projects", "id", ["access_hash", "access_vault"]], ["cc_payments", "id"], ["cc_templates", "id"], ["cc_messages", "id"], ["cc_notes", "id"], ["cc_comments", "id"], ["cc_requests", "id"], ["cc_maintenance", "id"], ["cc_recipients", "id"], ["cc_accounts", "id", ["vault_id", "hint"]], ["cc_reminders", "id"], ["cc_registrars", "id"], ["cc_domains", "id"], ["cc_covers", "project_id"], ["cc_images", "id"], ["cc_settings", "key"], ["cc_incidents", "id", [], "&limit=2000&order=opened_at.desc"]], HIDE = ["first", "mail", "sonde"];
     async function build() {
       let data = {}, counts = {};
       for (let [t, , drop, x] of T) {
@@ -1564,6 +1579,316 @@ Montant : ${Number(a.amount).toLocaleString("fr-FR")} ${a.currency === "XOF" ? "
   }
 });
 
+// lib/centre/domaines.js
+var require_domaines = __commonJS({
+  "lib/centre/domaines.js"(exports, module) {
+    "use strict";
+    var D = require_db(), X = require_alerts(), R = require_rythme(), { fail } = D, now = () => (/* @__PURE__ */ new Date()).toISOString(), JOUR = 864e5, TZ = "Africa/Dakar", auj = () => R.local(Date.now(), TZ).date, UUID = /^[0-9a-f]{8}-[0-9a-f-]{27}$/, id = (v) => {
+      if (!UUID.test(String(v || ""))) throw fail(400, "R\xE9f\xE9rence invalide.");
+      return String(v);
+    }, str = (v, n, l, min = 0) => {
+      let s = String(v ?? "").trim();
+      if (s.length < min) throw fail(400, l + " : champ obligatoire.");
+      if (s.length > n) throw fail(400, `${l} : ${n} caract\xE8res maximum.`);
+      return s;
+    }, frd = (d) => String(d).slice(0, 10).split("-").reverse().join("/"), dansJ = (d, a = auj()) => Math.round((Date.parse(d) - Date.parse(a)) / JOUR), delai = (j) => j < 0 ? `a expir\xE9 il y a ${-j} jour${j < -1 ? "s" : ""}` : j === 0 ? "expire aujourd\u2019hui" : j === 1 ? "expire demain" : `expire dans ${j} jours`, DEFAUT = { on: !0, mail: !0, days: [60, 30, 15, 7, 1], heure: 8 }, STATUTS = ["actif", "attente", "suspendu", "transfert", "expire", "a_verifier"], reglage = async () => {
+      let r = await D.one("cc_settings", { key: "rappels_domaines" });
+      return { ...DEFAUT, ...r && r.value || {} };
+    }, jours = (v) => {
+      let l = [...new Set([].concat(v || []).map(Number))];
+      if (!l.length || l.length > 8 || l.some((x) => !Number.isInteger(x) || x < 0 || x > 365)) throw fail(400, "Choisissez entre 1 et 8 d\xE9lais, de 0 \xE0 365 jours.");
+      return l.sort((a, b) => b - a);
+    }, mails = (v) => {
+      let l = [...new Set([].concat(v || []).flatMap((x) => String(x).toLowerCase().split(/[\s,;]+/)).filter(Boolean))], bad = l.find((x) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x));
+      if (bad) throw fail(400, "Adresse e-mail invalide : " + bad.slice(0, 80));
+      if (l.length > 10) throw fail(400, "10 adresses maximum.");
+      return l;
+    }, alertes = (b) => {
+      b = b || {};
+      let o = {};
+      return b.on !== void 0 && (o.on = !!b.on), b.mail !== void 0 && (o.mail = !!b.mail), b.days && [].concat(b.days).length && (o.days = jours(b.days)), b.emails && [].concat(b.emails).length && (o.emails = mails(b.emails)), o;
+    };
+    function nom(v) {
+      let s = str(v, 260, "Nom du domaine", 3).toLowerCase().replace(/^[a-z]+:\/\//, "").split(/[/?#:]/)[0].replace(/\.$/, "").replace(/^www\./, "");
+      try {
+        s = new URL("https://" + s).hostname;
+      } catch {
+        throw fail(400, "Nom de domaine invalide. Exemple : exemple.com");
+      }
+      if (!/^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}$/.test(s) || s.length > 253 || /^[\d.]+$/.test(s)) throw fail(400, "Nom de domaine invalide. Exemple : exemple.com");
+      return s;
+    }
+    var dateOu = (v, l) => {
+      if (!v) return null;
+      if (!/^\d{4}-\d\d-\d\d$/.test(v) || isNaN(Date.parse(v)) || new Date(v).toISOString().slice(0, 10) !== v) throw fail(400, l + " : date invalide.");
+      return v;
+    }, boot = null, lire = (u) => fetch(u, { headers: { Accept: "application/rdap+json, application/json", "User-Agent": "221-digital-centre" }, redirect: "follow", signal: AbortSignal.timeout(8e3) });
+    async function base(tld) {
+      if (D.env("CC_RDAP")) return D.env("CC_RDAP") + "/";
+      if (!boot || Date.now() - boot.t > JOUR) {
+        let r = await lire("https://data.iana.org/rdap/dns.json");
+        if (!r.ok) throw new Error("liste");
+        boot = { t: Date.now(), s: (await r.json()).services };
+      }
+      let x = boot.s.find(([l]) => l.includes(tld)), u = x && x[1].find((y) => y.startsWith("https://"));
+      return u ? u.replace(/\/?$/, "/") : null;
+    }
+    async function registre(n) {
+      let le = now();
+      try {
+        let b = await base(n.split(".").pop());
+        if (!b) return { etat: "indisponible", raison: "Cette extension n\u2019a pas de registre public consultable.", le };
+        let r = await lire(b + "domain/" + encodeURIComponent(n));
+        if (r.status === 404) return { etat: "introuvable", raison: "Aucun enregistrement de ce nom au registre.", le };
+        if (!r.ok) return { etat: "indisponible", raison: `Le registre a refus\xE9 la lecture (${r.status}).`, le };
+        let j = await r.json(), ev = (k) => {
+          let e = (j.events || []).find((y) => y.eventAction === k);
+          return e && !isNaN(Date.parse(e.eventDate)) ? new Date(e.eventDate).toISOString().slice(0, 10) : null;
+        }, en = (j.entities || []).find((y) => (y.roles || []).includes("registrar")), fn = en && ((en.vcardArray || [])[1] || []).find((y) => y[0] === "fn");
+        return { etat: "ok", expire: ev("expiration"), cree: ev("registration"), bureau: String(fn && fn[3] || "").slice(0, 120), serveurs: (j.nameservers || []).map((y) => String(y.ldhName || "").toLowerCase()).filter(Boolean).slice(0, 6), le };
+      } catch (e) {
+        return { etat: "indisponible", raison: e.name === "TimeoutError" ? "Le registre n\u2019a pas r\xE9pondu \xE0 temps." : "Le registre est injoignable pour l\u2019instant.", le };
+      }
+    }
+    async function verifier(d) {
+      let r = await registre(d.name), garde = r.etat === "indisponible" && (d.registry || {}).etat === "ok" ? { ...d.registry, echec: r.raison, essai: r.le } : r, [x] = await D.upd("cc_domains", { id: d.id }, { registry: garde, checked_at: now() });
+      return r.etat === "ok" && r.expire && d.expires_on && Math.abs(dansJ(r.expire, d.expires_on)) > 1 && await D.ins("cc_notifications", { kind: "domain", severity: "warning", title: `${d.name} : le registre indique une autre date`, body: `Fiche : ${frd(d.expires_on)}. Registre : ${frd(r.expire)}.`, project_id: d.project_id, dedupe: `dreg:${d.id}:${d.expires_on}:${r.expire}` }, "dedupe"), x;
+    }
+    var montant = (d) => d.price == null ? "non renseign\xE9" : Number(d.price).toLocaleString("fr-FR").replace(/[\u202f\u00a0]/g, " ") + " " + (d.currency === "XOF" ? "F CFA" : d.currency);
+    async function rappels() {
+      let g = await reglage(), l = R.local(Date.now(), TZ);
+      if (!g.on || l.min < g.heure * 60) return 0;
+      let n = 0, [ds, rs, ps] = await Promise.all([D.q("cc_domains", `archived_at=is.null&expires_on=gte.${new Date(Date.parse(l.date) - 2 * JOUR).toISOString().slice(0, 10)}&expires_on=lte.${new Date(Date.parse(l.date) + 366 * JOUR).toISOString().slice(0, 10)}&limit=1000`), D.q("cc_registrars", "select=id,name,panel"), D.q("cc_projects", "deleted_at=is.null&select=id,name&limit=2000")]);
+      for (let d of ds) {
+        let a = { ...g, ...d.alerts || {} };
+        if (a.on === !1) continue;
+        let j = dansJ(d.expires_on, l.date), t = j < 0 ? "x" : [...a.days].sort((x2, y) => x2 - y).find((x2) => x2 === j || x2 === j + 1);
+        if (t === void 0) continue;
+        let f = rs.find((x2) => x2.id === d.registrar_id), p = ps.find((x2) => x2.id === d.project_id), key = `domaine:${d.id}:${d.expires_on}:${t}`, titre = `${d.name} ${delai(j)}`, [x] = await D.ins("cc_notifications", { kind: "domain", severity: j <= 7 ? "critical" : "warning", title: titre, body: [`Le ${frd(d.expires_on)}`, f && "chez " + f.name, d.price != null && montant(d)].filter(Boolean).join(", "), project_id: d.project_id, dedupe: key }, "dedupe");
+        if (!x || (n++, a.mail === !1)) continue;
+        let corps = `Le nom de domaine ${d.name} ${delai(j)}.
+
+Date d\u2019expiration : ${frd(d.expires_on)}
+Fournisseur : ${f ? f.name : "non renseign\xE9"}
+Prix de renouvellement : ${montant(d)}
+Projet : ${p ? p.name : "aucun"}
+Renouvellement automatique : ${d.auto_renew === !0 ? "oui, d\u2019apr\xE8s votre fiche" : d.auto_renew === !1 ? "non" : "\xE0 v\xE9rifier"}${f && f.panel ? `
+
+Renouveler chez le fournisseur : ` + f.panel : ""}
+Ouvrir la fiche : https://www.221.digital/admin?=1#/domaines`, o = { kind: "payment", severity: j <= 7 ? "critical" : "warning", subject: "Domaine \xE0 renouveler \u2014 " + titre, body: corps };
+        await X.mail({ ...o, dedupe: key });
+        let plus = (a.emails || []).map((e) => ({ recipient: e, ...o, dedupe: key + ":" + e }));
+        plus.length && await D.ins("cc_emails", plus, "dedupe");
+      }
+      return n;
+    }
+    async function passer(fin) {
+      let n = await rappels(), l = await D.q("cc_domains", `archived_at=is.null&or=(checked_at.is.null,checked_at.lt.${new Date(Date.now() - 7 * JOUR).toISOString()})&order=checked_at.asc.nullsfirst&limit=3`);
+      for (let d of l) (!fin || Date.now() < fin) && await verifier(d);
+      return n;
+    }
+    var un = async (v) => {
+      let d = await D.one("cc_domains", { id: id(v) });
+      if (!d) throw fail(404, "Domaine introuvable.");
+      return d;
+    }, lien = (v, l) => {
+      let s = str(v, 300, l);
+      if (!s) return "";
+      let u;
+      try {
+        u = new URL(/^https?:/i.test(s) ? s : "https://" + s);
+      } catch {
+        throw fail(400, l + " : adresse invalide.");
+      }
+      if (u.protocol !== "https:" || !u.hostname.includes(".")) throw fail(400, l + " : une adresse https est attendue.");
+      return u.href;
+    }, projet = async (v) => {
+      if (!v) return null;
+      let p = await D.one("cc_projects", { id: id(v) }, "select=id,name,deleted_at");
+      if (!p || p.deleted_at) throw fail(404, "Projet introuvable.");
+      return p;
+    }, routes = () => ({
+      "GET domaines": async () => {
+        let [d, f, g, m, c, e] = await Promise.all([D.q("cc_domains", "order=archived_at.asc.nullsfirst,expires_on.asc.nullslast,name&limit=1000"), D.q("cc_registrars", "order=builtin.asc.nullslast,name"), reglage(), D.one("cc_settings", { key: "mail" }), D.q("cc_recipients", "active=is.true&select=email,kinds"), D.q("cc_emails", "dedupe=like.domaine:*&select=id,recipient,subject,status,error,created_at,sent_at,delivered_at&order=created_at.desc&limit=30")]);
+        return { domaines: d, fournisseurs: f, reglage: g, aujourdhui: auj(), envois: e, mail: { connecte: !!(m && m.value.vault), adresses: c.filter((x) => x.kinds.includes("payment")).map((x) => x.email) } };
+      },
+      "POST domaine/save": async (c) => {
+        let b = c.body, cur = b.id ? await un(b.id) : null, p = await projet(b.project_id), n = nom(b.name), f = b.registrar_id ? await D.one("cc_registrars", { id: id(b.registrar_id) }) : null;
+        if (b.registrar_id && !f) throw fail(404, "Fournisseur introuvable.");
+        let same = await D.one("cc_domains", { name: n }, "select=id,archived_at");
+        if (same && (!cur || same.id !== cur.id)) throw fail(409, `${n} est d\xE9j\xE0 enregistr\xE9${same.archived_at ? ", dans les archives" : ""}.`);
+        let px = b.price === "" || b.price == null ? null : Number(String(b.price).replace(",", ".").replace(/\s/g, ""));
+        if (px !== null && (!isFinite(px) || px < 0 || px > 1e9)) throw fail(400, "Prix de renouvellement invalide.");
+        let r = { name: n, project_id: p ? p.id : null, registrar_id: f ? f.id : null, status: STATUTS.includes(b.status) ? b.status : "actif", expires_on: dateOu(b.expires_on, "Expiration"), price: px, currency: /^[A-Z]{3}$/.test(b.currency || "") ? b.currency : "XOF", auto_renew: b.auto_renew === !0 ? !0 : b.auto_renew === !1 ? !1 : null, note: str(b.note, 4e3, "Informations"), alerts: alertes(b.alerts), updated_at: now(), ...cur && cur.name !== n ? { registry: {}, checked_at: null } : {} }, [d] = cur ? await D.upd("cc_domains", { id: cur.id }, r) : await D.ins("cc_domains", r);
+        return await c.audit(cur ? "domaine.modifie" : "domaine.ajoute", p, { nom: n }), (!cur || cur.name !== n) && (d = await verifier(d).catch(() => d)), { domaine: d };
+      },
+      "POST domaine/etat": async (c) => {
+        let d = await un(c.body.id), a = !!c.body.archiver, [x] = await D.upd("cc_domains", { id: d.id }, { archived_at: a ? d.archived_at || now() : null, updated_at: now() });
+        return await c.audit(a ? "domaine.archive" : "domaine.restaure", null, { nom: d.name }), { domaine: x };
+      },
+      "POST domaine/supprimer": async (c) => {
+        let d = await un(c.body.id);
+        if (String(c.body.confirm || "").trim().toLowerCase() !== d.name) throw fail(400, "Saisissez exactement : " + d.name);
+        return await D.del("cc_domains", { id: d.id }), await c.audit("domaine.supprime", null, { nom: d.name }), { domaine: d };
+      },
+      "POST domaine/verifier": async (c) => {
+        if (c.body.id) return { domaine: await verifier(await un(c.body.id)) };
+        let l = await D.q("cc_domains", "archived_at=is.null&order=checked_at.asc.nullsfirst&limit=12");
+        return await Promise.all(l.map((d) => verifier(d).catch(() => {
+        }))), { nombre: l.length };
+      },
+      "POST domaine/alertes": async (c) => {
+        let b = c.body, v = { on: !!b.on, mail: !!b.mail, days: jours(b.days), heure: (await reglage()).heure };
+        return await D.up("cc_settings", { key: "rappels_domaines", value: v, updated_at: now() }, "key"), await c.audit("domaine.alertes"), { reglage: v };
+      },
+      "POST fournisseur/save": async (c) => {
+        let b = c.body, cur = b.id ? await D.one("cc_registrars", { id: id(b.id) }) : null;
+        if (b.id && !cur) throw fail(404, "Fournisseur introuvable.");
+        let n = str(b.name, 60, "Nom du fournisseur", 2);
+        if ((await D.q("cc_registrars", "select=id,name")).some((x) => x.name.toLowerCase() === n.toLowerCase() && (!cur || x.id !== cur.id))) throw fail(409, "Ce fournisseur existe d\xE9j\xE0.");
+        let logo = String(b.logo || "");
+        if (logo && (!/^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(logo) || logo.length > 9e4)) throw fail(400, "Logo invalide ou trop lourd.");
+        let r = { name: cur && cur.builtin ? cur.name : n, logo: cur && cur.builtin ? "" : logo, site: lien(b.site, "Site"), panel: lien(b.panel, "Page de gestion"), note: str(b.note, 400, "Informations") }, [f] = cur ? await D.upd("cc_registrars", { id: cur.id }, r) : await D.ins("cc_registrars", r);
+        return await c.audit(cur ? "domaine.fournisseur_modifie" : "domaine.fournisseur_ajoute", null, { nom: r.name }), { fournisseur: f };
+      },
+      "POST fournisseur/supprimer": async (c) => {
+        let f = await D.one("cc_registrars", { id: id(c.body.id) });
+        if (!f) throw fail(404, "Fournisseur introuvable.");
+        if (f.builtin) throw fail(400, f.name + " reste toujours disponible.");
+        if ((await D.q("cc_domains", `registrar_id=eq.${f.id}&select=id&limit=1`)).length) throw fail(409, "Ce fournisseur est utilis\xE9 par un domaine. Changez d\u2019abord le fournisseur de ce domaine.");
+        return await D.del("cc_registrars", { id: f.id }), await c.audit("domaine.fournisseur_retire", null, { nom: f.name }), {};
+      }
+    });
+    module.exports = { routes, passer, rappels, registre, verifier, nom, DEFAUT };
+  }
+});
+
+// lib/centre/commerce.js
+var require_commerce = __commonJS({
+  "lib/centre/commerce.js"(exports, module) {
+    "use strict";
+    var D = require_db(), H = require_health(), R = require_rythme(), { fail } = D, JOUR = 864e5, NOM = /^[a-zA-Z_]\w{0,62}$/, MES = ["commandes", "inscriptions", "visites"], L = { commandes: "Commandes", inscriptions: "Inscriptions", visites: "Visites" };
+    function nettoyer(b) {
+      let o = {};
+      for (let k of MES) {
+        let x = (b || {})[k];
+        if (!x || !x.table) continue;
+        let r = { table: String(x.table), date: String(x.date || "created_at") };
+        k === "commandes" && (r.montant = String(x.montant || ""), r.statut = String(x.statut || ""), r.exclus = [].concat(x.exclus || []).map((y) => String(y).trim().slice(0, 40)).filter(Boolean).slice(0, 8));
+        for (let y of ["table", "date", "montant", "statut"]) if (r[y] && !NOM.test(r[y])) throw fail(400, `${L[k]} : nom de colonne ou de table invalide.`);
+        if (r.exclus && r.exclus.some((y) => /["\\(),]/.test(y))) throw fail(400, "\xC9tats exclus : caract\xE8res invalides.");
+        o[k] = r;
+      }
+      return o;
+    }
+    function fenetres(from, to) {
+      let a = Date.parse(from + "T00:00:00Z"), auj = R.local(Date.now(), "Africa/Dakar").date, b = to >= auj ? Date.now() : Date.parse(to + "T00:00:00Z") + JOUR, n = Math.round((Date.parse(to) - Date.parse(from)) / JOUR) + 1, i = (t) => new Date(t).toISOString();
+      return { now: [i(a), i(b)], prev: [i(a - n * JOUR), i(b - n * JOUR)] };
+    }
+    async function neon(cle, cfg, F) {
+      let u = new URL(cle);
+      if (!/\.neon\.tech$/.test(u.hostname) && !D.env("CC_BASE_ESSAI")) throw fail(400, "H\xF4te Neon non reconnu.");
+      let sql = require_postgres()(cle, { max: 1, connect_timeout: 8, idle_timeout: 1, ssl: D.env("CC_BASE_ESSAI") ? !1 : "require", prepare: !1, onnotice() {
+      } });
+      try {
+        return await sql.begin("read only", async (t) => {
+          await t`set local statement_timeout = '7s'`;
+          let out = {};
+          for (let [k, c] of Object.entries(cfg)) {
+            out[k] = {};
+            for (let [p, [a, b]] of Object.entries(F)) {
+              let [r] = await t`select count(*)::int n, ${c.montant ? t`coalesce(sum(${t(c.montant)}), 0)::float8` : t`null::float8`} total from ${t(c.table)} where ${t(c.date)} >= ${a} and ${t(c.date)} < ${b} ${c.statut && c.exclus.length ? t`and ${t(c.statut)}::text not in ${t(c.exclus)}` : t``}`;
+              out[k][p] = { n: r.n, ...c.montant ? { total: r.total } : {} };
+            }
+          }
+          return out;
+        });
+      } finally {
+        await sql.end({ timeout: 1 }).catch(() => {
+        });
+      }
+    }
+    async function supabase(p, cle, cfg, F) {
+      let u = await H.safeUrl(p.db_url), out = {}, h = { apikey: cle, Authorization: "Bearer " + cle, Prefer: "count=exact" };
+      return await Promise.all(Object.entries(cfg).flatMap(([k, c]) => (out[k] = {}, Object.entries(F).map(async ([w, [a, b]]) => {
+        let f = `${D.e(c.date)}=gte.${D.e(a)}&${D.e(c.date)}=lt.${D.e(b)}${c.statut && c.exclus.length ? `&${D.e(c.statut)}=not.in.(${c.exclus.map((y) => D.e('"' + y + '"')).join(",")})` : ""}`, n = null, total = 0, i = 0;
+        do {
+          let r = await fetch(`${u.origin}/rest/v1/${D.e(c.table)}?select=${D.e(c.montant || c.date)}&${f}&order=${D.e(c.date)}&offset=${i}&limit=${c.montant ? 1e3 : 1}`, { headers: h, signal: AbortSignal.timeout(7e3) });
+          if (!r.ok) throw Object.assign(new Error("lecture"), { code: r.status });
+          let l = await r.json();
+          n = Number(String(r.headers.get("content-range") || "").split("/")[1]), Number.isFinite(n) || (n = i + l.length), c.montant && (total += l.reduce((x, y) => x + Number(y[c.montant] || 0), 0)), i += 1e3;
+        } while (c.montant && i < n && i < 1e4);
+        out[k][w] = { n, ...c.montant ? n > 1e4 ? { partiel: !0 } : { total } : {} };
+      })))), out;
+    }
+    var memo = /* @__PURE__ */ new Map();
+    async function lireUn(p, from, to) {
+      let cfg = nettoyer((p.settings || {}).commerce), base = { id: p.id, name: p.name };
+      if (!["neon", "supabase"].includes(p.db_kind)) return { ...base, etat: "base" };
+      if (!(p.secrets || {}).database) return { ...base, etat: "cle" };
+      if (!Object.keys(cfg).length) return { ...base, etat: "tables" };
+      let key = [p.id, from, to, p.updated_at].join(), m = memo.get(key);
+      if (m && Date.now() - m.t < 45e3) return m.v;
+      let v;
+      try {
+        let cle = await D.rpc("cc_secret_get", { p_project: p.id, p_kind: "database" }), F = fenetres(from, to);
+        v = { ...base, etat: "ok", le: (/* @__PURE__ */ new Date()).toISOString(), ...p.db_kind === "neon" ? await neon(cle, cfg, F) : await supabase(p, cle, cfg, F) };
+      } catch (e) {
+        v = { ...base, etat: "erreur", raison: e.pub ? e.message : e.code === "42P01" || e.code === 404 ? "Table introuvable" : e.code === "42703" || e.code === 400 ? "Colonne introuvable" : e.code === 401 || e.code === 403 || e.code === "42501" || e.code === "28P01" ? "Acc\xE8s refus\xE9 par la base" : "La base ne r\xE9pond pas" };
+      }
+      return memo.set(key, { t: Date.now(), v }), memo.size > 200 && memo.delete(memo.keys().next().value), v;
+    }
+    async function schema(p) {
+      if (!(p.secrets || {}).database) throw fail(400, "Enregistrez d\u2019abord la cl\xE9 de la base dans les connexions du projet.");
+      let cle = await D.rpc("cc_secret_get", { p_project: p.id, p_kind: "database" }), T = {};
+      try {
+        if (p.db_kind === "neon") {
+          let sql = require_postgres()(cle, { max: 1, connect_timeout: 8, idle_timeout: 1, ssl: D.env("CC_BASE_ESSAI") ? !1 : "require", prepare: !1, onnotice() {
+          } });
+          try {
+            for (let r of await sql`select table_name t, column_name c, data_type y from information_schema.columns where table_schema = 'public' order by 1, ordinal_position limit 5000`) (T[r.t] = T[r.t] || []).push([r.c, /timestamp|date/.test(r.y) ? "date" : /int|numeric|double|real/.test(r.y) ? "nombre" : "texte"]);
+          } finally {
+            await sql.end({ timeout: 1 }).catch(() => {
+            });
+          }
+        } else {
+          let u = await H.safeUrl(p.db_url), r = await fetch(u.origin + "/rest/v1/", { headers: { apikey: cle, Authorization: "Bearer " + cle }, signal: AbortSignal.timeout(8e3) });
+          if (!r.ok) throw fail(400, "La cl\xE9 enregistr\xE9e ne permet pas de lire la liste des tables. Il faut la cl\xE9 serveur.");
+          for (let [t, d] of Object.entries((await r.json()).definitions || {})) T[t] = Object.entries(d.properties || {}).map(([c, x]) => [c, /timestamp|date/.test(x.format || "") ? "date" : ["integer", "number"].includes(x.type) ? "nombre" : "texte"]);
+        }
+      } catch (e) {
+        throw e.pub ? e : fail(502, "La base ne r\xE9pond pas ou refuse cet acc\xE8s.");
+      }
+      return Object.entries(T).filter(([t]) => NOM.test(t)).map(([t, c]) => ({ t, c })).slice(0, 300);
+    }
+    var id = (v) => {
+      if (!/^[0-9a-f]{8}-[0-9a-f-]{27}$/.test(String(v || ""))) throw fail(400, "R\xE9f\xE9rence invalide.");
+      return v;
+    }, dat = (v) => {
+      if (!/^\d{4}-\d\d-\d\d$/.test(v || "") || isNaN(Date.parse(v))) throw fail(400, "Date invalide.");
+      return v;
+    }, shop = async (v) => {
+      let s = await D.one("cc_shops", { id: id(v) });
+      if (!s) throw fail(404, "Projet introuvable.");
+      return s;
+    }, routes = () => ({
+      "GET commerce": async (c) => {
+        let from = dat(c.query.get("from")), to = dat(c.query.get("to"));
+        if (from > to || Date.parse(to) - Date.parse(from) > 1100 * JOUR) throw fail(400, "P\xE9riode invalide.");
+        let l = c.query.get("project") ? [await shop(c.query.get("project"))] : await D.q("cc_shops", "status=in.(active,suspended)&access_mode=neq.interne&select=id,name,db_kind,db_url,secrets,settings,updated_at&order=name&limit=300"), out = [];
+        for (let i = 0; i < l.length; i += 6) out.push(...await Promise.all(l.slice(i, i + 6).map((p) => lireUn(p, from, to))));
+        return { boutiques: out, le: (/* @__PURE__ */ new Date()).toISOString() };
+      },
+      "GET commerce/tables": async (c) => ({ tables: await schema(await shop(c.query.get("id"))) }),
+      "POST commerce/save": async (c) => {
+        let s = await shop(c.body.id), v = nettoyer(c.body.commerce);
+        return await D.upd("cc_projects", { id: s.id }, { settings: { ...s.settings, commerce: v }, updated_at: (/* @__PURE__ */ new Date()).toISOString() }), await c.audit("boutique.statistiques", s), { essai: await lireUn({ ...s, settings: { ...s.settings, commerce: v }, updated_at: Date.now() }, R.local(Date.now(), "Africa/Dakar").date, R.local(Date.now(), "Africa/Dakar").date) };
+      }
+    });
+    module.exports = { routes, nettoyer, fenetres, lireUn };
+  }
+});
+
 // schema.js
 var require_schema = __commonJS({
   "schema.js"(exports, module) {
@@ -2010,7 +2335,7 @@ var require_auth2 = __commonJS({
 var require_page = __commonJS({
   "lib/centre/page.js"(exports, module) {
     "use strict";
-    module.exports.HTML = `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><meta name="theme-color" content="#070B18"><title>Administration centrale \u2014 221 Digital</title><link rel="icon" href="/favicon.ico"><link rel="preload" as="font" type="font/woff2" href="/centre/police/inter.woff2" crossorigin><link rel="preload" as="font" type="font/woff2" href="/centre/police/space-grotesk.woff2" crossorigin><link rel="stylesheet" href="/centre/assets/centre-8ad09ba6.css"><link rel="modulepreload" href="/centre/assets/c-OHOTTLNX.js"><link rel="modulepreload" href="/centre/assets/c-KRP345QA.js"><link rel="modulepreload" href="/centre/assets/c-6ZDK5XPD.js"></head><body><div id="app"></div><script type="module" src="/centre/assets/app-UMKAITBA.js"></script></body></html>
+    module.exports.HTML = `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><meta name="theme-color" content="#070B18"><title>Administration centrale \u2014 221 Digital</title><link rel="icon" href="/favicon.ico"><link rel="preload" as="font" type="font/woff2" href="/centre/police/inter.woff2" crossorigin><link rel="preload" as="font" type="font/woff2" href="/centre/police/space-grotesk.woff2" crossorigin><link rel="stylesheet" href="/centre/assets/centre-10dc5e91.css"><link rel="modulepreload" href="/centre/assets/c-ISAK7SA3.js"><link rel="modulepreload" href="/centre/assets/c-TOEDRH5U.js"><link rel="modulepreload" href="/centre/assets/c-6ZDK5XPD.js"></head><body><div id="app"></div><script type="module" src="/centre/assets/app-NGPCB6RJ.js"></script></body></html>
 `;
     module.exports.CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: https:; connect-src 'self' https://*.supabase.co; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
   }
@@ -2020,7 +2345,7 @@ var require_page = __commonJS({
 var require_centre = __commonJS({
   "api/centre.js"(exports, module) {
     "use strict";
-    var crypto = __require("node:crypto"), D = require_db(), A = require_auth(), H = require_health(), M = require_messages(), X = require_alerts(), Mail = require_mail(), Bk = require_backup(), R = require_rythme(), Act = require_activite(), Q = require_quotas(), Ra = require_rappels(), { fail } = D, now = () => (/* @__PURE__ */ new Date()).toISOString(), today = () => now().slice(0, 10), UUID = /^[0-9a-f]{8}-[0-9a-f-]{27}$/, id = (v) => {
+    var crypto = __require("node:crypto"), D = require_db(), A = require_auth(), H = require_health(), M = require_messages(), X = require_alerts(), Mail = require_mail(), Bk = require_backup(), R = require_rythme(), Act = require_activite(), Q = require_quotas(), Ra = require_rappels(), Dom = require_domaines(), Com = require_commerce(), { fail } = D, now = () => (/* @__PURE__ */ new Date()).toISOString(), today = () => now().slice(0, 10), UUID = /^[0-9a-f]{8}-[0-9a-f-]{27}$/, id = (v) => {
       if (!UUID.test(String(v || ""))) throw fail(400, "R\xE9f\xE9rence invalide.");
       return String(v);
     }, str = (v, max, name, min = 0) => {
@@ -2127,7 +2452,7 @@ var require_centre = __commonJS({
       let t = Date.now(), s = Object.values(ses && ses.data.sessions || {}).filter((x) => x.exp > t);
       return { available: !0, days: hits && hits.data.days || {}, sessions: s.map((x) => ({ created: x.created, last: x.last, exp: x.exp, ua: x.ua, role: x.role })), events: (lg && lg.data.events || []).slice(0, 30).map((x) => ({ t: x.t, ok: x.ok, ua: x.ua, note: x.note })) };
     }
-    var SHOP_LIST = "select=id,slug,name,owner_name,email,phone,username,has_code,access_set_at,access_status,site_url,manager_url,status,plan,price_xof,period,start_date,next_due,days_left,created_on,created_at,sub_status,last_paid,paid_total,paid_count,late_amount,online,last_login,last_seen,health,secrets,widget_seen,open_incidents,active_now,left_at,settings,notes,github_owner,github_repo,db_kind,vercel_project,end_date,reminders,code_visible&order=created_at.desc&limit=2000", leger = (l) => l.map((s) => {
+    var SHOP_LIST = "select=id,slug,name,owner_name,email,phone,username,has_code,access_set_at,access_status,site_url,manager_url,status,plan,price_xof,period,start_date,next_due,days_left,created_on,created_at,sub_status,last_paid,paid_total,paid_count,late_amount,online,last_login,last_seen,health,secrets,widget_seen,open_incidents,active_now,left_at,settings,notes,github_owner,github_repo,db_kind,vercel_project,end_date,reminders,code_visible,hosting,access_mode,login_name,access_locked,access_temp,domains&order=created_at.desc&limit=2000", leger = (l) => l.map((s) => {
       let h = {};
       for (let [k, c] of Object.entries(s.health || {})) {
         let d = c.data || {};
@@ -2136,8 +2461,8 @@ var require_centre = __commonJS({
       return { ...s, health: h };
     }), admin = {
       "GET boot": async (c) => {
-        let [shops, st, plans, dash, pl, lock, site, bin, mas] = await Promise.all([D.q("cc_shops", SHOP_LIST), settings(), D.q("plans", "select=id,name,price_month_xof,price_year_xof&active=is.true&order=sort").catch(() => []), D.rpc("cc_dashboard"), D.q("cc_checks", "project_id=is.null&order=created_at.desc&limit=1"), M.globalLock(), siteProjects().catch(() => []), D.q("cc_projects", "deleted_at=not.is.null&select=id").catch(() => []), D.one("cc_settings", { key: "masques" })]), o = {}, cache = new Set(mas && mas.value.urls || []);
-        Object.assign(o, { shops: leger(shops), site: site.map((x) => cache.has(x.url) ? { ...x, masque: !0 } : x), corbeille: bin.length, settings: st, plans, dash, platform: pl[0] || null, lock, production: process.env.VERCEL_ENV === "production" });
+        let [shops, st, plans, dash, pl, lock, site, bin, mas, doms] = await Promise.all([D.q("cc_shops", SHOP_LIST), settings(), D.q("plans", "select=id,name,price_month_xof,price_year_xof&active=is.true&order=sort").catch(() => []), D.rpc("cc_dashboard"), D.q("cc_checks", "project_id=is.null&order=created_at.desc&limit=1"), M.globalLock(), siteProjects().catch(() => []), D.q("cc_projects", "deleted_at=not.is.null&select=id").catch(() => []), D.one("cc_settings", { key: "masques" }), D.q("cc_domains", "archived_at=is.null&select=id,name,project_id,expires_on,status&order=expires_on.asc.nullslast&limit=1000")]), o = {}, cache = new Set(mas && mas.value.urls || []);
+        Object.assign(o, { shops: leger(shops), site: site.map((x) => cache.has(x.url) ? { ...x, masque: !0 } : x), corbeille: bin.length, domaines: doms, settings: st, plans, dash, platform: pl[0] || null, lock, production: process.env.VERCEL_ENV === "production" });
         let h = A.sha(JSON.stringify(o)).slice(0, 20);
         return c.query.get("h") === h ? { same: !0 } : { ...o, h };
       },
@@ -2170,6 +2495,15 @@ var require_centre = __commonJS({
           return m[k] = (m[k] || 0) + x.amount_xof, m;
         }, {})).map(([k, v]) => ({ k, v })).sort((x, y) => y.v - x.v);
         return { from, to, grain, prev: { from: p0, to: p1, ...make(b, p0, p1) }, now: make(a, from, to), methods: by((x) => x.method || "Non pr\xE9cis\xE9"), revenue_by: by((x) => x.project_id), shops: a.shops, pages: a.pages, site: lg.available };
+      },
+      /* Une journée, heure par heure, comparée à la veille à la même heure et à la moyenne des 7 jours précédents */
+      "GET jour": async (c) => {
+        let p = c.query.get("project") ? id(c.query.get("project")) : null, j = c.query.get("jour") ? date(c.query.get("jour"), "Jour") : R.local(Date.now(), "Africa/Dakar").date, [d, lg] = await Promise.all([D.rpc("cc_jour", { p_jour: j, p_project: p }), p ? null : legacy().catch(() => null)]);
+        if (lg && lg.available) {
+          let v = (n) => lg.days[dayOf(Date.parse(j) - n * DAYMS)] || 0;
+          d.site = { n: v(0), hier: v(1), moyenne: Math.round([1, 2, 3, 4, 5, 6, 7].reduce((a, n) => a + v(n), 0) / 0.7) / 10 };
+        }
+        return d;
       },
       "GET stats": async (c) => {
         let p = c.query;
@@ -2217,27 +2551,29 @@ var require_centre = __commonJS({
           throw fail(400, "E-mail invalide.");
         for (let [k, l] of [["site_url", "Adresse du site"], ["manager_url", "Adresse du gestionnaire"], ["db_url", "URL de la base"], ["vercel_url", "URL Vercel"]]) has(k) && (p[k] = url(b[k], l));
         if (p.plan && !OFFRES.includes(p.plan) && !(cur && cur.plan === p.plan)) throw fail(400, "Offre : Classique, Pro ou Business.");
-        has("reminders") && (p.reminders = Ra.nettoyer(b.reminders)), has("db_kind") && (p.db_kind = pick(b.db_kind, ["none", "supabase", "neon"], "Base")), has("period") && (p.period = pick(b.period, ["free", "month", "quarter", "semester", "year"], "P\xE9riodicit\xE9")), has("price_xof") && (p.price_xof = int(b.price_xof || 0, 0, 1e8, "Prix"));
+        has("reminders") && (p.reminders = Ra.nettoyer(b.reminders)), has("db_kind") && (p.db_kind = pick(b.db_kind, ["none", "supabase", "neon", "blob", "shopify", "autre", "inconnu"], "Base")), has("hosting") && (p.hosting = pick(b.hosting, ["", "vercel", "hostinger", "shopify", "netlify", "autre"], "H\xE9bergement")), has("period") && (p.period = pick(b.period, ["free", "month", "quarter", "semester", "year"], "P\xE9riodicit\xE9")), has("price_xof") && (p.price_xof = int(b.price_xof || 0, 0, 1e8, "Prix"));
         for (let [k, l] of [["start_date", "Date de d\xE9but"], ["next_due", "Prochain paiement"], ["end_date", "Date de fin"]]) has(k) && (p[k] = date(b[k], l));
         if (b.created_on && (p.created_on = date(b.created_on, "Date de cr\xE9ation")), (has("username") || !cur) && (p.username = String(b.username || "").trim().toLowerCase() || slugify(p.name), !/^[a-z0-9._-]{2,60}$/.test(p.username)))
           throw fail(400, "Nom d\u2019utilisateur : lettres, chiffres, point, tiret (2 \xE0 60).");
+        if (has("login_name")) {
+          if (p.login_name = str(b.login_name, 80, "Nom d\u2019utilisateur").replace(/\s+/g, " "), p.login_key = p.login_name ? slugify(p.login_name) : null, p.login_name && p.login_key.length < 2) throw fail(400, "Nom d\u2019utilisateur : au moins 2 lettres ou chiffres.");
+          if (p.login_key && await prise(p.login_key, cur && cur.id)) throw fail(409, "Ce nom d\u2019utilisateur est d\xE9j\xE0 utilis\xE9 par un autre projet.");
+        }
         if (p.name && (!cur || p.name !== cur.name)) {
           let base = slugify(p.name);
           if (base.length < 2) throw fail(400, "Nom de la boutique : lettres ou chiffres attendus.");
           let s = base, n = 2;
-          for (; ; ) {
-            let x = await D.one("cc_projects", { slug: s }, "select=id");
-            if (!x || cur && x.id === cur.id) break;
+          for (; await prise(s, cur && cur.id); )
             s = base.slice(0, 55) + "-" + n++;
-          }
           p.slug = s;
         }
         let code;
         if (!cur) {
           if (code = String(b.code || "").trim(), code) {
-            let w = A.weak(code, 8);
+            let w = A.weakNum(code);
             if (w) throw fail(400, w);
-          } else code = A.genCode();
+          } else
+            code = A.genNum(), p.access_temp = !0;
           p.access_hash = A.hashCode(code), p.access_set_at = now();
         }
         {
@@ -2256,18 +2592,29 @@ var require_centre = __commonJS({
         let s = await shopById(c.body.id), st = pick(c.body.status, ["active", "suspended", "closed", "archived"], "Statut"), reason = str(c.body.reason, 400, "Motif");
         return (st === "closed" || st === "archived") && A.fresh(c.session), await D.upd("cc_projects", { id: s.id }, { status: st, status_reason: reason, closed_at: ["closed", "archived"].includes(st) ? s.closed_at || now() : null, updated_at: now() }), st !== "active" && await D.upd("cc_client_sessions", `project_id=eq.${s.id}&revoked_at=is.null`, { revoked_at: now() }), await c.audit("boutique." + { active: "reactivee", suspended: "suspendue", closed: "cloturee", archived: "archivee" }[st], s, { motif: reason, avant: s.status }), { shop: await shopById(s.id) };
       },
+      /* Code client : uniquement des chiffres. Seule exception : un code qui existe déjà dans la boutique, enregistré tel quel. Un code protégé ne change jamais par erreur. */
       "POST shop/code": async (c) => {
         A.fresh(c.session);
-        let s = await shopById(c.body.id);
-        if (c.body.username !== void 0 && c.body.username !== s.username) throw fail(409, "Ce compte ne correspond pas \xE0 la boutique choisie. Rouvrez la fen\xEAtre.");
-        let code = String(c.body.code || "").trim();
-        if (code) {
-          let w = A.weak(code, 8);
+        let s = await shopById(c.body.id), b = c.body;
+        if (b.username !== void 0 && b.username !== s.username) throw fail(409, "Ce compte ne correspond pas \xE0 la boutique choisie. Rouvrez la fen\xEAtre.");
+        if (s.access_locked && s.has_code && String(b.confirm || "").trim() !== s.name) throw fail(409, `Le code de ${s.name} est prot\xE9g\xE9 : il est conserv\xE9 tel quel. Saisissez le nom du projet pour le changer.`, "protege");
+        let code = String(b.code || "").trim(), tel = b.existant === !0;
+        if (tel) {
+          if (code.length < 4 || code.length > 200) throw fail(400, "Saisissez le code actuel de la boutique, 4 caract\xE8res au minimum.");
+        } else if (code) {
+          let w = A.weakNum(code);
           if (w) throw fail(400, w);
-        } else code = A.genCode();
-        await D.upd("cc_projects", { id: s.id }, { access_hash: A.hashCode(code), access_set_at: now(), updated_at: now() }), await D.rpc("cc_code_set", { p_project: s.id, p_value: code });
+        }
+        let temp = !code;
+        temp && (code = A.genNum()), await D.upd("cc_projects", { id: s.id }, { access_hash: A.hashCode(code), access_set_at: now(), access_temp: temp, access_mode: tel ? "existant" : "centre", updated_at: now() }), await D.rpc("cc_code_set", { p_project: s.id, p_value: code });
         let closed = (await D.upd("cc_client_sessions", `project_id=eq.${s.id}&revoked_at=is.null&ended_at=is.null`, { revoked_at: now() })).length;
-        return await c.audit("acces.code_reinitialise", s, { gestionnaire: s.username, sessions_fermees: closed }), { code, closed };
+        return await c.audit(tel ? "acces.code_enregistre" : "acces.code_reinitialise", s, { gestionnaire: s.username, sessions_fermees: closed }), { code, closed };
+      },
+      "POST shop/protection": async (c) => {
+        A.fresh(c.session);
+        let s = await shopById(c.body.id), v = !!c.body.proteger;
+        if (!v && String(c.body.confirm || "").trim() !== s.name) throw fail(400, "Saisissez exactement : " + s.name);
+        return await D.upd("cc_projects", { id: s.id }, { access_locked: v, updated_at: now() }), await c.audit(v ? "acces.code_protege" : "acces.code_deprotege", s), { shop: await shopById(s.id) };
       },
       /* Le code est relu dans le coffre après confirmation du code administrateur ; chaque consultation est inscrite au journal */
       "POST shop/code/voir": async (c) => {
@@ -2750,7 +3097,18 @@ S\u2019il vous parvient, les alertes sont pr\xEAtes.` });
         return await D.upd("cc_admins", { id: a.id }, { session_hours: days * 24, updated_at: now() }), await D.upd("cc_admin_sessions", { id: c.session.id }, { expires_at: exp.toISOString() }), A.setCookie(c.res, A.C_ADMIN, A.cookies(c.req)[A.C_ADMIN], days * 86400, "Strict"), await c.audit("admin.duree_session", null, { nom: days + " jours" }), { days };
       }
     };
-    Object.assign(admin, Q.routes(A), Ra.routes());
+    Object.assign(admin, Q.routes(A), Ra.routes(), Dom.routes(), Com.routes());
+    async function prise(k, moi) {
+      return (await D.q("cc_projects", `or=(slug.eq.${D.e(k)},username.eq.${D.e(k)},login_key.eq.${D.e(k)})&select=id`)).some((x) => x.id !== moi);
+    }
+    async function codesProvisoires() {
+      let n = 0;
+      for (let p of await D.q("cc_projects", "access_hash=is.null&access_mode=eq.centre&access_locked=is.false&deleted_at=is.null&status=eq.active&select=id,name&limit=10")) {
+        let code = A.genNum(), [x] = await D.upd("cc_projects", `id=eq.${p.id}&access_hash=is.null&access_mode=eq.centre`, { access_hash: A.hashCode(code), access_set_at: now(), access_temp: !0 });
+        x && (await D.rpc("cc_code_set", { p_project: p.id, p_value: code }), await D.ins("cc_audit", { action: "acces.code_provisoire", project_id: p.id, project_name: p.name, actor: "serveur", detail: {} }), await D.ins("cc_notifications", { kind: "access", severity: "info", title: `Code provisoire cr\xE9\xE9 : ${p.name}`, body: "Il est dans la fiche du projet, rubrique Gestionnaire. Vous pouvez le changer.", project_id: p.id, dedupe: "code:" + p.id }, "dedupe"), n++);
+      }
+      return n;
+    }
     async function runShops(list, until) {
       for (let i = 0; i < list.length && Date.now() < until; i += 5) await Promise.all(list.slice(i, i + 5).map((s) => H.checkShop(s).catch((e) => D.ins("cc_errors", { source: "sant\xE9", message: String(e.message).slice(0, 200) }))));
     }
@@ -2780,12 +3138,16 @@ S\u2019il vous parvient, les alertes sont pr\xEAtes.` });
       }
       await D.rpc("cc_secret_set", { p_project: pid, p_kind: kind, p_value: v, p_hint: /^postgres/.test(v) ? "" : v.slice(-4) });
     }
+    async function surveiller(pid, req) {
+      if ((await D.q("cc_logins", `scope=eq.client&ok=eq.false&project_id=eq.${pid}&created_at=gte.${new Date(Date.now() - 36e5).toISOString()}&select=id&limit=50`)).length < 50) return;
+      if (!(await D.q("cc_logins", `scope=eq.client&ok=eq.true&project_id=eq.${pid}&ip=eq.${D.e(A.ipOf(req))}&created_at=gte.${new Date(Date.now() - 90 * 864e5).toISOString()}&select=id&limit=1`)).length) throw fail(429, "Trop de tentatives sur ce compte. R\xE9essayez dans une heure ou contactez 221 Digital.", "locked");
+    }
     async function clientLogin(req, ref, code, byKey) {
       let raw = String(ref || "").trim().slice(0, 120), norm = byKey ? raw : slugify(raw), ident = norm || "?";
       await A.guard("client", ident, req);
       let st = await settings(), p = null;
-      if (byKey ? p = await D.one("cc_projects", { public_key: norm }) : norm && (p = await D.one("cc_projects", { slug: norm }) || (/^[a-z0-9._-]{2,60}$/.test(raw.toLowerCase()) ? await D.one("cc_projects", { username: raw.toLowerCase() }) : null)), !A.verifyCode(String(code || "").trim(), p && p.access_hash || A.DUMMY) || !p || !p.access_hash)
-        throw await A.log("client", req, !1, ident, p && p.id, "code"), fail(401, "Nom de boutique ou code incorrect.", "bad");
+      if (byKey ? p = await D.one("cc_projects", { public_key: norm }) : norm && (p = await D.one("cc_projects", { slug: norm }) || await D.one("cc_projects", { login_key: norm }) || await D.one("cc_projects", { username: norm }) || (/^[a-z0-9._-]{2,60}$/.test(raw.toLowerCase()) ? await D.one("cc_projects", { username: raw.toLowerCase() }) : null)), p && await surveiller(p.id, req), !A.verifyCode(String(code || "").trim(), p && p.access_hash || A.DUMMY) || !p || !p.access_hash)
+        throw await A.log("client", req, !1, ident, p && p.id, "code"), fail(401, "Nom d\u2019utilisateur ou code incorrect.", "bad");
       if (st.maintenance.client_closed) throw fail(503, st.maintenance.message || "Acc\xE8s momentan\xE9ment ferm\xE9 pour maintenance.", "maintenance");
       if (p.access_status !== "active" || p.status !== "active")
         throw await A.log("client", req, !1, ident, p.id, "acc\xE8s ferm\xE9"), fail(403, "Cet acc\xE8s est suspendu. Contactez 221 Digital.", "closed");
@@ -2949,7 +3311,7 @@ S\u2019il vous parvient, les alertes sont pr\xEAtes.` });
           });
         }
       };
-      return await step("messages", () => M.dispatch()), await step("echeances", tick), await step("rappels", async () => await rappels() + await Ra.passer()), await step("plateforme", async () => (await H.checkPlatform())[0].pct), await step("quotas", () => Q.passer(Date.now() + 14e3)), await step("boutiques", async () => {
+      return await step("messages", () => M.dispatch()), await step("echeances", tick), await step("rappels", async () => await rappels() + await Ra.passer()), await step("plateforme", async () => (await H.checkPlatform())[0].pct), await step("domaines", () => Dom.passer(Date.now() + 9e3)), await step("codes", codesProvisoires), await step("quotas", () => Q.passer(Date.now() + 14e3)), await step("boutiques", async () => {
         let st = await settings(), lim = Date.now() - st.tasks.health_minutes * 6e4 + 6e4, l = (await D.q("cc_shops", "status=in.(active,suspended)&limit=1000")).filter((s) => !Object.values(s.health || {}).some((c) => new Date(c.at) > lim)).sort((x, y) => String((x.health.server || {}).at || "").localeCompare(String((y.health.server || {}).at || "")));
         return await runShops(l, end), l.length;
       }), await step("sauvegarde", () => Bk.daily()), await step("emails", async () => (await Mail.process(20)).sent || 0), await D.upd("cc_runs", { id: run }, { ended_at: now(), ok, detail: out }), out;
@@ -3089,7 +3451,7 @@ var require_essais = __commonJS({
           await t.unsafe(s), await t`insert into public.cc_migrations (name, sha) values (${f}, ${crypto.createHash("sha256").update(s).digest("hex")})`, log("base :", f, "appliqu\xE9");
         }
       }), await sql.unsafe("notify pgrst, 'reload schema'"), await new Promise((r) => setTimeout(r, 2500));
-      let wipe = () => sql.unsafe("truncate public.cc_admins, public.cc_projects, public.cc_messages, public.cc_notifications, public.cc_logins, public.cc_emails, public.cc_recipients, public.cc_runs, public.cc_errors, public.cc_checks, public.cc_incidents, public.cc_maintenance, public.cc_backups, public.cc_notes, public.cc_payments cascade; delete from public.cc_settings where key in ('first','mail','lock','sonde','rappels','quotas','masques')").then(() => sql.unsafe("do $x$ begin if to_regclass('public.cc_accounts') is not null then delete from public.cc_accounts where builtin is null or builtin = 'resend'; delete from public.cc_reminders; end if; end $x$")), n = 0, last = null, ok = (l, x) => {
+      let wipe = () => sql.unsafe("truncate public.cc_admins, public.cc_projects, public.cc_messages, public.cc_notifications, public.cc_logins, public.cc_emails, public.cc_recipients, public.cc_runs, public.cc_errors, public.cc_checks, public.cc_incidents, public.cc_maintenance, public.cc_backups, public.cc_notes, public.cc_payments cascade; delete from public.cc_settings where key in ('first','mail','lock','sonde','rappels','quotas','masques','rappels_domaines')").then(() => sql.unsafe("do $x$ begin if to_regclass('public.cc_accounts') is not null then delete from public.cc_accounts where builtin is null or builtin = 'resend'; delete from public.cc_reminders; end if; end $x$")), n = 0, last = null, ok = (l, x) => {
         assert.ok(x, l), n++, log("r\xE9ussi :", l);
       };
       try {
@@ -3193,9 +3555,22 @@ var require_essais = __commonJS({
         ok("rappel personnalis\xE9 : parti une fois, prochain dans un mois", rq.active && rq.sent === 1 && rq.futur), ok("rappels ferm\xE9s aux boutiques", (await e1("rappels")).status === 401 && (await e1("quotas")).status === 401);
         let pf = await a("shop/delete", { id: gl.id, confirm: "Glam essai" });
         await a("shop/purge", { id: gl.id, confirm: "Glam essai" }), ok("fiche effac\xE9e" + (pf.error || ""), pf.status === 200);
+        let Dm = require_domaines();
+        await a("reauth", { code: c3 });
+        for (let [nm, ex] of [["amaicosmetics.com", "2027-12-02"], ["terangaresto.com", "2027-08-19"], ["221.digital", "2027-07-27"]]) {
+          let r = await a("domaine/save", { name: nm, expires_on: ex });
+          ok("domaine enregistr\xE9 : " + nm, r.status === 200 && r.domaine.expires_on === ex), log("  registre", nm, JSON.stringify(r.domaine.registry));
+        }
+        ok("nom absent du registre reconnu", (await Dm.registre("essai-" + rid().slice(0, 8) + "-221.com")).etat === "introuvable"), ok("domaines ferm\xE9s aux boutiques", (await e1("domaines")).status === 401 && (await e1("jour")).status === 401 && (await e1("commerce?from=2026-12-01&to=2026-12-01")).status === 401);
+        let ge = await a("shop/save", { name: "\xC9l\xE9gance Essai", login_name: "\xC9l\xE9gance Essai" });
+        ok("code en chiffres", /^\d{8}$/.test(ge.code));
+        for (let x of ["\xC9L\xC9GANCE ESSAI", "  elegance essai "]) ok("nom accept\xE9 : " + x, (await jar()("c/login", { shop: x, code: ge.code })).status === 200);
+        ok("lettres refus\xE9es", (await a("shop/code", { id: ge.shop.id, code: "abcd1234" })).status === 400), ok("code existant gard\xE9", (await a("shop/code", { id: ge.shop.id, code: "ANCIEN77x", existant: !0 })).status === 200), await a("shop/protection", { id: ge.shop.id, proteger: !0 }), ok("code prot\xE9g\xE9", (await a("shop/code", { id: ge.shop.id })).code === "protege");
+        let jo = await a("jour");
+        ok("journ\xE9e lue", jo.status === 200 && jo.heures.length === 24 && jo.mesures.admin.n > 5), ok("base sans cl\xE9 : rien d\u2019invent\xE9", (await a(`commerce?from=${day(0)}&to=${day(0)}&project=${ge.shop.id}`)).boutiques[0].etat !== "ok");
         let bo = await a("boot");
         ok("lecture all\xE9g\xE9e", (await a("boot?h=" + bo.h)).same === !0);
-        for (let t of ["cc_projects", "cc_settings", "cc_admins", "cc_emails", "cc_actions", "cc_usage", "cc_images", "cc_notes", "cc_accounts", "cc_resources", "cc_reminders"]) {
+        for (let t of ["cc_projects", "cc_settings", "cc_admins", "cc_emails", "cc_actions", "cc_usage", "cc_images", "cc_notes", "cc_accounts", "cc_resources", "cc_reminders", "cc_domains", "cc_registrars"]) {
           let r = await fetch(process.env.SUPABASE_URL + "/rest/v1/" + t + "?limit=1", { headers: { apikey: process.env.SUPABASE_ANON_KEY } });
           ok("cl\xE9 publique refus\xE9e : " + t, [401, 403, 404].includes(r.status));
         }
@@ -3814,11 +4189,96 @@ do $$ declare t text; f record; begin
   }
 });
 
+// supabase/centre/008_domaines_projets.sql
+var require_domaines_projets = __commonJS({
+  "supabase/centre/008_domaines_projets.sql"(exports, module) {
+    module.exports = `-- 221 DIGITAL \u2014 8e \xE9tape : domaines et fournisseurs, activit\xE9 du jour, identifiants des clients, constats v\xE9rifi\xE9s sur les projets. Additif : aucune donn\xE9e supprim\xE9e.
+
+-- ---------- fournisseurs de noms de domaine ----------
+create table public.cc_registrars (
+  id uuid primary key default gen_random_uuid(), name text not null check (length(name) between 1 and 60), logo text not null default '' check (length(logo) <= 90000), site text not null default '', panel text not null default '',
+  note text not null default '' check (length(note) <= 400), builtin text unique check (builtin in ('hostinger','vercel')), created_at timestamptz not null default now());
+create unique index on public.cc_registrars (lower(name));
+insert into public.cc_registrars (name, builtin, site, panel, note) values
+ ('Hostinger', 'hostinger', 'https://www.hostinger.com', 'https://hpanel.hostinger.com/domains', 'Renouvellement et prix visibles dans hPanel, rubrique Domaines.'),
+ ('Vercel', 'vercel', 'https://vercel.com/domains', 'https://vercel.com/dashboard/domains', 'Domaines achet\xE9s chez Vercel. Leur bureau d\u2019enregistrement technique appara\xEEt souvent sous le nom Name.com.');
+
+-- ---------- domaines : une fiche de suivi, jamais reli\xE9e \xE0 une suppression chez le fournisseur ----------
+create table public.cc_domains (
+  id uuid primary key default gen_random_uuid(), name text not null unique check (name = lower(name) and name ~ '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z0-9-]{2,63}$'),
+  project_id uuid references public.cc_projects(id) on delete set null, registrar_id uuid references public.cc_registrars(id) on delete restrict,
+  status text not null default 'actif' check (status in ('actif','attente','suspendu','transfert','expire','a_verifier')), expires_on date,
+  price numeric(12,2) check (price >= 0), currency text not null default 'XOF' check (currency ~ '^[A-Z]{3}$'), auto_renew boolean, note text not null default '' check (length(note) <= 4000),
+  alerts jsonb not null default '{}', registry jsonb not null default '{}', checked_at timestamptz, archived_at timestamptz,
+  created_at timestamptz not null default now(), updated_at timestamptz not null default now());
+create index on public.cc_domains (project_id); create index on public.cc_domains (registrar_id); create index on public.cc_domains (expires_on) where archived_at is null;
+
+-- ---------- projets : h\xE9bergement, identifiant affich\xE9, mode d'acc\xE8s, constats dat\xE9s ----------
+alter table public.cc_projects drop constraint if exists cc_projects_db_kind_check;
+alter table public.cc_projects add constraint cc_projects_db_kind_check check (db_kind in ('none','supabase','neon','blob','shopify','autre','inconnu'));
+alter table public.cc_projects
+  add column hosting text not null default '' check (hosting in ('','vercel','hostinger','shopify','netlify','autre')),
+  add column login_name text not null default '' check (length(login_name) <= 80), add column login_key text unique check (login_key ~ '^[a-z0-9-]{2,60}$'),
+  add column access_mode text not null default 'centre' check (access_mode in ('centre','existant','interne')),
+  add column access_locked boolean not null default false, add column access_temp boolean not null default false,
+  add column facts jsonb not null default '[]';
+
+create or replace view public.cc_shops with (security_invoker = true) as
+select p.id, p.slug, p.name, p.owner_name, p.email, p.phone, p.username, (p.access_hash is not null) has_code, p.access_set_at, p.access_status, p.public_key, p.site_url, p.manager_url,
+  p.status, p.status_reason, p.plan, p.price_xof, p.period, p.start_date, p.next_due, p.created_on, p.github_owner, p.github_repo, p.db_kind, p.db_url, p.db_public_key,
+  p.vercel_project, p.vercel_team, p.vercel_url, p.notes, p.settings, p.widget_seen, p.created_at, p.updated_at, p.closed_at,
+  case when p.status in ('closed','archived') then 'resilie' when p.status = 'suspended' then 'suspendu' when p.period = 'free' then 'gratuit' when p.price_xof = 0 then 'a_definir'
+       when p.next_due < current_date then 'retard' when p.next_due is null or p.next_due <= current_date + 7 or pay.last_paid is null then 'attente' else 'paye' end sub_status,
+  p.next_due - current_date days_left, pay.last_paid, coalesce(pay.total, 0)::bigint paid_total, coalesce(pay.n, 0)::int paid_count,
+  case when p.status in ('active','suspended') and p.period <> 'free' then public.cc_missed(p.next_due, p.period) * p.price_xof::bigint else 0 end late_amount,
+  coalesce(onl.n, 0)::int online, lg.created_at last_login, ls.last_seen,
+  (select coalesce(jsonb_object_agg(k.kind, jsonb_build_object('hint', k.hint, 'updated_at', k.updated_at)), '{}') from public.cc_secrets k where k.project_id = p.id) secrets,
+  (select coalesce(jsonb_object_agg(c.target, jsonb_build_object('status', c.status, 'detail', c.detail, 'latency', c.latency, 'data', c.data, 'at', c.created_at, 'parts', c.parts, 'pct', c.pct)), '{}')
+     from unnest(array['github','database','vercel','domain','server']) t(k) cross join lateral (select * from public.cc_checks where project_id = p.id and target = t.k order by created_at desc limit 1) c) health,
+  (select count(*)::int from public.cc_incidents i where i.project_id = p.id and i.closed_at is null) open_incidents,
+  coalesce(onl.a, 0)::int active_now, ls.left_at, p.end_date, p.reminders, (p.access_vault is not null) code_visible, p.hosting, p.access_mode, p.login_name, p.access_locked, p.facts, p.access_temp,
+  (select count(*)::int from public.cc_domains d where d.project_id = p.id and d.archived_at is null) domains
+from public.cc_projects p
+left join lateral (select max(paid_on) last_paid, sum(amount_xof) total, count(*) n from public.cc_payments where project_id = p.id and status = 'paid') pay on true
+left join lateral (select count(distinct coalesce(parent, id)) n, count(distinct coalesce(parent, id)) filter (where last_active > now() - interval '3 minutes') a from public.cc_client_sessions where project_id = p.id and last_seen > now() - interval '90 seconds' and left_at is null and ended_at is null and revoked_at is null and expires_at > now()) onl on true
+left join lateral (select created_at from public.cc_client_sessions where project_id = p.id and parent is null order by created_at desc limit 1) lg on true
+left join lateral (select last_seen, left_at from public.cc_client_sessions where project_id = p.id order by last_seen desc limit 1) ls on true
+where p.deleted_at is null;
+
+-- ---------- une journ\xE9e, heure par heure (heure de Dakar) : seulement ce qui est r\xE9ellement enregistr\xE9 ----------
+create function public.cc_jour(p_jour date, p_project uuid default null) returns jsonb language sql stable set search_path = '' as $$
+with b as (select p_jour::timestamp at time zone 'Africa/Dakar' a), t as (
+  select 'visites' k, v.created_at at from public.cc_visits v, b where v.created_at >= b.a - interval '7 days' and v.created_at < b.a + interval '1 day' and (p_project is null or v.project_id = p_project)
+  union all select 'connexions', s.created_at from public.cc_client_sessions s, b where s.parent is null and s.created_at >= b.a - interval '7 days' and s.created_at < b.a + interval '1 day' and (p_project is null or s.project_id = p_project)
+  union all select 'actions', x.created_at from public.cc_actions x, b where x.created_at >= b.a - interval '7 days' and x.created_at < b.a + interval '1 day' and (p_project is null or x.project_id = p_project)
+  union all select 'admin', x.created_at from public.cc_audit x, b where x.created_at >= b.a - interval '7 days' and x.created_at < b.a + interval '1 day' and (p_project is null or x.project_id = p_project)
+  union all select 'incidents', i.opened_at from public.cc_incidents i, b where i.opened_at >= b.a - interval '7 days' and i.opened_at < b.a + interval '1 day' and (p_project is null or i.project_id = p_project)
+  union all select 'projets', p.created_at from public.cc_projects p, b where p.deleted_at is null and p.created_at >= b.a - interval '7 days' and p.created_at < b.a + interval '1 day' and (p_project is null or p.id = p_project)),
+ u as (select t.k, t.at, (t.at at time zone 'Africa/Dakar')::date j, extract(hour from t.at at time zone 'Africa/Dakar')::int h, (t.at at time zone 'Africa/Dakar')::time <= (now() at time zone 'Africa/Dakar')::time avant from t)
+select jsonb_build_object(
+ 'jour', p_jour, 'en_cours', p_jour = (now() at time zone 'Africa/Dakar')::date, 'heure', to_char(now() at time zone 'Africa/Dakar', 'HH24:MI'),
+ 'mesures', (select jsonb_object_agg(k.k, jsonb_build_object(
+    'n', (select count(*) from u where u.k = k.k and u.j = p_jour), 'hier', (select count(*) from u where u.k = k.k and u.j = p_jour - 1), 'hier_meme_heure', (select count(*) from u where u.k = k.k and u.j = p_jour - 1 and u.avant),
+    'semaine', (select count(*) from u where u.k = k.k and u.j = p_jour - 7), 'moyenne', (select round(count(*) / 7.0, 1) from u where u.k = k.k and u.j < p_jour))) from unnest(array['visites','connexions','actions','admin','incidents','projets']) k(k)),
+ 'visiteurs', (select count(distinct (v.project_id, v.visitor)) from public.cc_visits v, b where v.created_at >= b.a and v.created_at < b.a + interval '1 day' and (p_project is null or v.project_id = p_project)),
+ 'paiements', (select jsonb_build_object('n', count(*) filter (where y.paid_on = p_jour), 'total', coalesce(sum(y.amount_xof) filter (where y.paid_on = p_jour), 0), 'hier', count(*) filter (where y.paid_on = p_jour - 1), 'hier_total', coalesce(sum(y.amount_xof) filter (where y.paid_on = p_jour - 1), 0)) from public.cc_payments y where y.status = 'paid' and y.paid_on >= p_jour - 1 and y.paid_on <= p_jour and (p_project is null or y.project_id = p_project)),
+ 'heures', (select jsonb_agg(jsonb_build_object('h', g.h, 'visites', coalesce(x.v, 0), 'visites_hier', coalesce(x.vh, 0), 'connexions', coalesce(x.c, 0), 'connexions_hier', coalesce(x.ch, 0), 'evenements', coalesce(x.e, 0), 'evenements_hier', coalesce(x.eh, 0)) order by g.h) from generate_series(0, 23) g(h) left join (
+    select u.h, count(*) filter (where u.k = 'visites' and u.j = p_jour) v, count(*) filter (where u.k = 'visites' and u.j = p_jour - 1) vh, count(*) filter (where u.k = 'connexions' and u.j = p_jour) c, count(*) filter (where u.k = 'connexions' and u.j = p_jour - 1) ch,
+      count(*) filter (where u.k in ('actions','admin','incidents') and u.j = p_jour) e, count(*) filter (where u.k in ('actions','admin','incidents') and u.j = p_jour - 1) eh from u group by 1) x on x.h = g.h)) $$;
+
+do $$ declare t text; begin
+  foreach t in array array['cc_registrars','cc_domains'] loop execute format('alter table public.%I enable row level security', t); execute format('revoke all on public.%I from anon, authenticated, public', t); execute format('grant select, insert, update, delete on public.%I to service_role', t); end loop;
+  revoke all on public.cc_shops from anon, authenticated, public; grant select on public.cc_shops to service_role;
+  revoke all on function public.cc_jour(date, uuid) from public, anon, authenticated; grant execute on function public.cc_jour(date, uuid) to service_role; end $$;
+`;
+  }
+});
+
 // tests/preproduction/entree.js
 var require_entree = __commonJS({
   "tests/preproduction/entree.js"(exports, module) {
     var { essais } = require_essais();
-    module.exports.lancer = (sql, ref) => essais(sql, [["001_centre.sql", require_centre2()], ["002_alertes_communication.sql", require_alertes_communication()], ["004_connexion_un_code.sql", require_connexion_un_code()], ["005_espace_travail.sql", require_espace_travail()], ["006_perfectionnement.sql", require_perfectionnement()], ["007_quotas_rappels.sql", require_quotas_rappels()]], ref);
+    module.exports.lancer = (sql, ref) => essais(sql, [["001_centre.sql", require_centre2()], ["002_alertes_communication.sql", require_alertes_communication()], ["004_connexion_un_code.sql", require_connexion_un_code()], ["005_espace_travail.sql", require_espace_travail()], ["006_perfectionnement.sql", require_perfectionnement()], ["007_quotas_rappels.sql", require_quotas_rappels()], ["008_domaines_projets.sql", require_domaines_projets()]], ref);
   }
 });
 export default require_entree();

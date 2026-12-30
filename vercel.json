@@ -19,6 +19,10 @@
       "destination": "/api/centre?c=page"
     },
     {
+      "source": "/espace/:nom",
+      "destination": "/centre/boutique.html"
+    },
+    {
       "source": "/connexion",
       "destination": "/centre/boutique.html"
     },
@@ -49,6 +53,68 @@
   ],
   "headers": [
     {
+      "source": "/",
+      "headers": [
+        {
+          "key": "X-Frame-Options",
+          "value": "SAMEORIGIN"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        },
+        {
+          "key": "Permissions-Policy",
+          "value": "camera=(), microphone=(), geolocation=()"
+        }
+      ],
+      "missing": [
+        {
+          "type": "host",
+          "value": "(?:[a-z0-9-]+-gestion\\.vercel\\.app|[a-z0-9-]+\\.gestion\\.221\\.digital)"
+        }
+      ]
+    },
+    {
+      "source": "/espace/(.*)",
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' https://*.supabase.co; frame-src https:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        },
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "no-referrer"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, must-revalidate"
+        }
+      ],
+      "missing": [
+        {
+          "type": "host",
+          "value": "(?:[a-z0-9-]+-gestion\\.vercel\\.app|[a-z0-9-]+\\.gestion\\.221\\.digital)"
+        }
+      ]
+    },
+    {
       "source": "/connexion",
       "headers": [
         {
@@ -74,6 +140,12 @@
         {
           "key": "Cache-Control",
           "value": "public, max-age=0, must-revalidate"
+        }
+      ],
+      "missing": [
+        {
+          "type": "host",
+          "value": "(?:[a-z0-9-]+-gestion\\.vercel\\.app|[a-z0-9-]+\\.gestion\\.221\\.digital)"
         }
       ]
     },
@@ -103,6 +175,12 @@
         {
           "key": "Cache-Control",
           "value": "public, max-age=0, must-revalidate"
+        }
+      ],
+      "missing": [
+        {
+          "type": "host",
+          "value": "(?:[a-z0-9-]+-gestion\\.vercel\\.app|[a-z0-9-]+\\.gestion\\.221\\.digital)"
         }
       ]
     },
@@ -150,6 +228,12 @@
         {
           "key": "Content-Security-Policy",
           "value": "frame-ancestors 'self'"
+        }
+      ],
+      "missing": [
+        {
+          "type": "host",
+          "value": "(?:[a-z0-9-]+-gestion\\.vercel\\.app|[a-z0-9-]+\\.gestion\\.221\\.digital)"
         }
       ]
     },

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Inbox, Send, Archive, ArchiveRestore, Trash2, Check, MailOpen, ArrowLeft, ExternalLink } from 'lucide-react';
 import { api, useApp, useLoad, State, Head, Panel, Tag, Btn, Input, Empty, Seg, Avatar, ago, dtt } from './ui.jsx';
 import { Sure } from './sure.jsx';
-export const MT = { message: 'Message', assistance: 'Assistance', suggestion: 'Suggestion', remarque: 'Remarque', amelioration: 'Amélioration' };
+export const MT = { message: 'Message', assistance: 'Problème signalé', suggestion: 'Suggestion', remarque: 'Remarque', amelioration: 'Amélioration' };
 export const MS = { new: ['Nouveau', 'info'], read: ['Lu', 'mute'], done: ['Traité', 'ok'] };
 /* Un message ouvert : lecture, réponse, suivi */
 export function Fil({ r, maj, retour }) {

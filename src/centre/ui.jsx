@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
-import { X, Loader2, Inbox, Check, Copy, Table2, Globe, Database } from 'lucide-react';
-import { siGithub, siVercel, siSupabase, siPostgresql } from 'simple-icons';
+import { X, Loader2, Inbox, Check, Copy, Table2, Globe, Database, Server, Eye, EyeOff } from 'lucide-react';
+import { siGithub, siVercel, siSupabase, siResend } from 'simple-icons';
+import Lim from '../../lib/centre/limites.js';
 
 /* ---------- échanges avec le serveur ---------- */
 let reauth = null, onExpired = () => {};
@@ -87,8 +88,8 @@ export const PS = { ok: ['Réussi', 'ok'], warn: ['À surveiller', 'warn'], bad:
 const pctOf = (c) => c ? c.pct : null;
 export const scoreOf = (h) => Math.round(TARGETS.reduce((a, [k]) => a + (pctOf((h || {})[k]) || 0), 0) / TARGETS.length);
 export const toneOf = (p, bad) => p == null ? 'mute' : p === 100 ? 'ok' : bad || p < 50 ? 'bad' : 'warn';
-const BRAND = { github: [siGithub.path], vercel: [siVercel.path], supabase: [siSupabase.path, '#3ECF8E'], neon: [siPostgresql.path, '#4169E1'] };
-export function Logo({ k, db, s = 22 }) { if (k === 'server') return <img src="/centre/logo-221.webp" alt="" style={{ height: s * 0.82, width: 'auto' }} />; if (k === 'domain') return <Globe size={s} strokeWidth={1.7} aria-hidden="true" />; if (k === 'database' && !db) return <Database size={s} strokeWidth={1.7} aria-hidden="true" />; const [d, c] = BRAND[k === 'database' ? db : k]; return <svg width={s} height={s} viewBox="0 0 24 24" aria-hidden="true"><path d={d} fill={c || 'currentColor'} /></svg>; }
+const BRAND = { github: [siGithub.path], vercel: [siVercel.path], supabase: [siSupabase.path, '#3ECF8E'], neon: ['M0 44.139C0 19.762 19.762 0 44.139 0H211.86C236.238 0 256 19.762 256 44.139v142.649c0 25.216-31.915 36.16-47.388 16.256l-48.392-62.251v75.484c0 21.939-17.784 39.723-39.722 39.723h-76.36C19.763 256 0 236.238 0 211.861zm44.139-8.825a8.817 8.817 0 0 0-8.825 8.818v167.73c0 4.878 3.946 8.831 8.818 8.831h77.688c2.44 0 3.087-1.977 3.087-4.416v-101.22c0-25.222 31.914-36.166 47.395-16.255l48.391 62.243V44.14c0-4.879.455-8.825-4.416-8.825z', 'var(--neon)', 256], resend: [siResend.path], blob: [siVercel.path] };
+export function Logo({ k, db, s = 22 }) { if (k === 'server') return <img src="/centre/logo-221.webp" alt="" style={{ height: s * 0.82, width: 'auto' }} />; if (k === 'domain') return <Globe size={s} strokeWidth={1.7} aria-hidden="true" />; if (k === 'database' && !db) return <Database size={s} strokeWidth={1.7} aria-hidden="true" />; const B = BRAND[k === 'database' ? db : k]; if (!B) return <Server size={s} strokeWidth={1.7} aria-hidden="true" />; const [d, c, v = 24] = B; return <svg width={s} height={s} viewBox={`0 0 ${v} ${v}`} aria-hidden="true"><path d={d} fill={c || 'currentColor'} /></svg>; }
 /* Anneau découpé en autant de segments que de contrôles */
 export function Ring({ k, c, db, s = 76, label, pct = pctOf(c), parts = (c || {}).parts || [] }) {
   const r = s / 2 - 4, C = 2 * Math.PI * r, n = Math.max(1, parts.length), g = n > 1 ? Math.min(5, C / n / 4) : 0, seg = C / n; const bad = parts.some((p) => p.s === 'bad');
@@ -142,3 +143,15 @@ export const descOf = (app, s) => (s.settings || {}).description || (siteMatch(a
 export function Cover({ s, className = '' }) { const app = useApp(), src = coverOf(app, s), [bad, set] = useState(''); return src && bad !== src ? <span className={'cover ' + className}><img src={src} alt={`Page d’accueil de ${s.name}`} loading="lazy" onError={() => set(src)} /></span> : <span className={'cover none ' + className}><b>{s.name}</b><small>{hostOf(s.site_url) || 'Aucune image'}</small></span>; }
 export const Thumb = ({ s, w = 56 }) => { const app = useApp(), src = coverOf(app, s), [bad, set] = useState(''); return src && bad !== src ? <img className="thumb" src={src} alt="" loading="lazy" style={{ width: w, height: Math.round(w * 0.66) }} onError={() => set(src)} /> : <Avatar name={s.name} s={Math.round(w * 0.7)} />; };
 export const HBars = ({ rows, fmt = num }) => { const m = Math.max(1, ...rows.map((r) => r.v)); return <div className="hbars">{rows.map((r) => <div key={r.l}><span>{r.l}</span><b>{fmt(r.v)}</b><i><u style={{ width: (r.v / m) * 100 + '%', background: r.c || 'var(--c1)' }} /></i></div>)}</div>; };
+
+/* ---------- quotas : cercle de consommation et barre, mêmes couleurs partout ---------- */
+export const NIV = { ok: ['Normal', 'ok'], warn: ['À surveiller', 'warn'], crit: ['Critique', 'bad'], none: ['Sans plafond', 'mute'] };
+export const pc = (p) => p == null ? '—' : (p > 0 && p < 1 ? '< 1' : Math.round(p).toLocaleString('fr-FR')) + '\u00a0%';
+export function Jauge({ p, niveau = 'ok', s = 64, k, children, titre, w }) { const e = w || Math.max(3.5, s / 14), r = s / 2 - e / 2 - 0.5, C = 2 * Math.PI * r, v = Math.min(100, Math.max(0, p || 0)); return <span className={'jau n-' + (p == null ? 'none' : niveau)} style={{ width: s, height: s }} role="img" aria-label={titre}><svg width={s} height={s} aria-hidden="true"><circle cx={s / 2} cy={s / 2} r={r} fill="none" strokeWidth={e} className="fd" />{p != null && <circle cx={s / 2} cy={s / 2} r={r} fill="none" strokeWidth={e} strokeLinecap="round" className="av" strokeDasharray={`${Math.max(v / 100 * C, v > 0 ? 0.1 : 0)} ${C}`} transform={`rotate(-90 ${s / 2} ${s / 2})`} />}</svg>{k ? <Logo k={k} s={s * 0.38} /> : children}</span>; }
+/* Code confidentiel : masqué, affiché vingt secondes à la demande */
+export function Secret({ lire, valeur, children }) {
+  const app = useApp(), [v, set] = useState(''), [ok, setOk] = useState(false), t = useRef(); useEffect(() => () => clearTimeout(t.current), []); const get = async () => valeur || v || await lire();
+  const voir = async () => { if (v) { clearTimeout(t.current); return set(''); } const x = await get(); set(x); clearTimeout(t.current); t.current = setTimeout(() => set(''), 20000); };
+  return <div className="codm"><code aria-live="polite">{v || '••••••••••••'}</code><Btn sm icon={v ? EyeOff : Eye} onClick={voir}>{v ? 'Masquer' : 'Afficher'}</Btn><Btn sm icon={ok ? Check : Copy} onClick={async () => { const x = await get(); try { await navigator.clipboard.writeText(x); } catch (e) { throw new Error('Copie refusée par le navigateur : affichez le code puis copiez-le.'); } setOk(true); setTimeout(() => setOk(false), 1800); app.toast('Code copié'); }}>{ok ? 'Copié' : 'Copier'}</Btn>{children}</div>;
+}
+export { Lim };

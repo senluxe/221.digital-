@@ -24,4 +24,4 @@ function start(port = 4400) {
   return { web, supa, jwt, base: `http://localhost:${port}`, close: () => { web.close(); supa.close(); web.closeAllConnections(); supa.closeAllConnections(); } };
 }
 module.exports = { start, secret, jwt };
-if (require.main === module) { const s = start(+process.argv[2] || 4400); console.log('Prêt', s.base); }
+if (require.main === module) { require('./faux-services').start((+process.argv[2] || 4400) + 9); const s = start(+process.argv[2] || 4400); console.log('Prêt', s.base); }

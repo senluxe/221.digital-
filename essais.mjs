@@ -994,6 +994,10 @@ var require_quotas = __commonJS({
       } catch (e) {
         throw non(e.name === "TimeoutError" ? "Le service met trop de temps \xE0 r\xE9pondre" : "Service injoignable", 0);
       }
+      if ([400, 403].includes(r.status)) {
+        let t = (await r.text().catch(() => "")).slice(0, 500);
+        if (/api key is invalid|invalid ?token|invalid api key/i.test(t)) throw non("Cl\xE9 refus\xE9e ou expir\xE9e", 401);
+      }
       if (!r.ok) throw non(r.status === 401 ? "Cl\xE9 refus\xE9e ou expir\xE9e" : r.status === 403 ? "Cette cl\xE9 n\u2019a pas le droit de lire cette information" : r.status === 404 ? "Information introuvable" : r.status === 429 ? "Trop de demandes : nouvel essai au prochain passage" : "Le service a r\xE9pondu " + r.status, r.status);
       if (texte) return r.text();
       try {

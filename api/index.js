@@ -73,7 +73,7 @@ module.exports = async (req, res) => {
     if (parts[0] === 'marque' && ['clair', 'sombre', 'symbole'].includes(parts[1]) && req.method === 'GET') {
       const idn = ((((await C.readContent()).data || {}).settings || {}).public || {}).identity || {}, v = parts[1] === 'symbole' ? (idn.symbole || {}).sombre : (idn.logo || {})[parts[1]], id = /^\/api\/media\/([a-f0-9]{20}\.\w+)$/.exec(v || '');
       res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=60, stale-while-revalidate=86400'); res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin'); res.setHeader('X-Content-Type-Options', 'nosniff');
-      const m = id && await C.getMedia(id[1]); if (!m) { res.statusCode = 302; res.setHeader('Location', parts[1] === 'symbole' ? '/centre/logo-221.webp' : '/centre/logo.webp'); return res.end(); }
+      const m = id && await C.getMedia(id[1]); if (!m) { res.statusCode = 302; res.setHeader('Location', { symbole: '/centre/logo-221.webp', clair: '/centre/logo-clair.webp', sombre: '/centre/logo.webp' }[parts[1]]); return res.end(); }
       res.statusCode = 200; res.setHeader('Content-Type', { webp: 'image/webp', png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif' }[id[1].split('.').pop()]); return res.end(m.buf);
     }
     if (route === 'hit' && req.method === 'POST') {

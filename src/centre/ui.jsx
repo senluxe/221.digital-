@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
 import { X, Loader2, Inbox, Check, Copy, Table2, Globe, Database, Server, Eye, EyeOff } from 'lucide-react';
-import { siGithub, siVercel, siSupabase, siResend } from 'simple-icons';
+import { siGithub, siVercel, siSupabase, siResend, siCloudflare, siHostinger } from 'simple-icons';
 import Lim from '../../lib/centre/limites.js';
 
 /* ---------- échanges avec le serveur ---------- */
@@ -93,7 +93,7 @@ export const verifies = (h) => TARGETS.filter(([k]) => pctOf((h || {})[k]) != nu
 export const scoreOf = (h) => { const l = TARGETS.map(([k]) => pctOf((h || {})[k])).filter((x) => x != null); return l.length ? Math.round(l.reduce((a, b) => a + b, 0) / l.length) : null; };
 export const dire = (h) => { const p = scoreOf(h); return p == null ? 'À vérifier' : p + ' %'; };
 export const toneOf = (p, bad) => p == null ? 'mute' : p === 100 ? 'ok' : bad || p < 50 ? 'bad' : 'warn';
-const BRAND = { github: [siGithub.path], vercel: [siVercel.path], supabase: [siSupabase.path, '#3ECF8E'], neon: ['M0 44.139C0 19.762 19.762 0 44.139 0H211.86C236.238 0 256 19.762 256 44.139v142.649c0 25.216-31.915 36.16-47.388 16.256l-48.392-62.251v75.484c0 21.939-17.784 39.723-39.722 39.723h-76.36C19.763 256 0 236.238 0 211.861zm44.139-8.825a8.817 8.817 0 0 0-8.825 8.818v167.73c0 4.878 3.946 8.831 8.818 8.831h77.688c2.44 0 3.087-1.977 3.087-4.416v-101.22c0-25.222 31.914-36.166 47.395-16.255l48.391 62.243V44.14c0-4.879.455-8.825-4.416-8.825z', 'var(--neon)', 256], resend: [siResend.path], blob: [siVercel.path] };
+const BRAND = { github: [siGithub.path], cloudflare: [siCloudflare.path, '#F38020'], hostinger: [siHostinger.path, '#673DE6'], vercel: [siVercel.path], supabase: [siSupabase.path, '#3ECF8E'], neon: ['M0 44.139C0 19.762 19.762 0 44.139 0H211.86C236.238 0 256 19.762 256 44.139v142.649c0 25.216-31.915 36.16-47.388 16.256l-48.392-62.251v75.484c0 21.939-17.784 39.723-39.722 39.723h-76.36C19.763 256 0 236.238 0 211.861zm44.139-8.825a8.817 8.817 0 0 0-8.825 8.818v167.73c0 4.878 3.946 8.831 8.818 8.831h77.688c2.44 0 3.087-1.977 3.087-4.416v-101.22c0-25.222 31.914-36.166 47.395-16.255l48.391 62.243V44.14c0-4.879.455-8.825-4.416-8.825z', 'var(--neon)', 256], resend: [siResend.path], blob: [siVercel.path] };
 export function Logo({ k, db, s = 22 }) { if (k === 'server') return <img src="/api/marque/symbole" alt="" style={{ height: s * 0.82, width: 'auto' }} />; if (k === 'domain') return <Globe size={s} strokeWidth={1.7} aria-hidden="true" />; if (k === 'database' && !db) return <Database size={s} strokeWidth={1.7} aria-hidden="true" />; const B = BRAND[k === 'database' ? db : k]; if (!B) return <Server size={s} strokeWidth={1.7} aria-hidden="true" />; const [d, c, v = 24] = B; return <svg width={s} height={s} viewBox={`0 0 ${v} ${v}`} aria-hidden="true"><path d={d} fill={c || 'currentColor'} /></svg>; }
 /* Anneau découpé en autant de segments que de contrôles */
 export function Ring({ k, c, db, s = 76, label, pct = pctOf(c), parts = (c || {}).parts || [] }) {

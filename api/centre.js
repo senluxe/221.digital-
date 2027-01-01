@@ -2,7 +2,7 @@
 /* 221 DIGITAL — serveur du Centre d'administration, de l'espace boutique et du module 221.js.
    Tous les droits sont vérifiés ici. Aucune clé ni empreinte de code n'est renvoyée au navigateur. */
 const crypto = require('crypto');
-const D = require('../lib/centre/db'), A = require('../lib/centre/auth'), H = require('../lib/centre/health'), M = require('../lib/centre/messages'), X = require('../lib/centre/alerts'), Mail = require('../lib/centre/mail'), Bk = require('../lib/centre/backup'), R = require('../lib/centre/rythme'), Act = require('../lib/centre/activite'), Q = require('../lib/centre/quotas'), Ra = require('../lib/centre/rappels'), Dom = require('../lib/centre/domaines'), Com = require('../lib/centre/commerce'), W = require('../lib/centre/passerelle');
+const D = require('../lib/centre/db'), A = require('../lib/centre/auth'), H = require('../lib/centre/health'), M = require('../lib/centre/messages'), X = require('../lib/centre/alerts'), Mail = require('../lib/centre/mail'), Bk = require('../lib/centre/backup'), R = require('../lib/centre/rythme'), Act = require('../lib/centre/activite'), Q = require('../lib/centre/quotas'), Ra = require('../lib/centre/rappels'), Dom = require('../lib/centre/domaines'), Com = require('../lib/centre/commerce'), W = require('../lib/centre/passerelle'), Inf = require('../lib/centre/infra/routes');
 const { fail } = D;
 const now = () => new Date().toISOString(), today = () => now().slice(0, 10);
 const UUID = /^[0-9a-f]{8}-[0-9a-f-]{27}$/;
@@ -329,7 +329,7 @@ const admin = {
   },
   'POST me/session': async (c) => { const a = await A.admin(), days = int(c.body.days, 1, 90, 'Durée de session'), exp = new Date(Date.now() + days * 86400000); await D.upd('cc_admins', { id: a.id }, { session_hours: days * 24, updated_at: now() }); await D.upd('cc_admin_sessions', { id: c.session.id }, { expires_at: exp.toISOString() }); A.setCookie(c.res, A.C_ADMIN, A.cookies(c.req)[A.C_ADMIN], days * 86400, 'Strict'); await c.audit('admin.duree_session', null, { nom: days + ' jours' }); return { days }; },
 };
-Object.assign(admin, Q.routes(A), Ra.routes(), Dom.routes(), Com.routes());
+Object.assign(admin, Q.routes(A), Ra.routes(), Dom.routes(), Com.routes(), Inf.routes(A));
 /* Un identifiant de connexion ne peut désigner qu'un seul projet, corbeille comprise */
 async function prise(k, moi) { const l = await D.q('cc_projects', `or=(slug.eq.${D.e(k)},username.eq.${D.e(k)},login_key.eq.${D.e(k)})&select=id`); return l.some((x) => x.id !== moi); }
 /* Un projet sans aucun accès reçoit un code provisoire, tiré par le serveur et gardé dans le coffre. Un projet qui a déjà son propre accès n'est jamais touché. */
@@ -481,6 +481,7 @@ module.exports = async (req, res) => {
     const session = await A.adminSession(req); if (!session) throw fail(401, 'Session expirée : reconnectez-vous.', 'auth');
     if (route === 'logout' && req.method === 'POST') { await D.upd('cc_admin_sessions', { id: session.id }, { revoked_at: now() }); A.setCookie(res, A.C_ADMIN, '', 0, 'Strict'); return send(res, 200, { ok: true }); }
     if (route === 'reauth' && req.method === 'POST') { const a = await A.admin(); await A.guard('admin', A.ME, req); if (!A.verifyCode(b.code || '', a.code_hash)) { await A.log('admin', req, false, A.ME, null, 'confirmation'); throw fail(401, 'Code incorrect.'); } await D.upd('cc_admin_sessions', { id: session.id }, { reauth_at: now() }); return send(res, 200, { ok: true }); }
+    if (route === 'infra/copie/fichier' && req.method === 'GET') return await Inf.telecharger(A, session, u.searchParams.get('id'), res);
     const k = req.method + ' ' + route; if (!Object.hasOwn(admin, k)) throw fail(404, 'Route inconnue.');
     const audit = async (action, shop, detail) => { await D.ins('cc_audit', { actor: A.ME, action, project_id: shop ? shop.id : null, project_name: shop ? shop.name : '', detail: detail || {}, ip: A.ipOf(req) }); };
     return send(res, 200, { ok: true, ...(await admin[k]({ req, res, body: b, query: u.searchParams, session, audit })) });

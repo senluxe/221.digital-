@@ -1,0 +1,7 @@
+'use strict';
+/* Vrai serveur Git local pour les essais (git http-backend). Jamais utilisé en ligne. */
+const http=require('http'),{spawn}=require('child_process');
+module.exports=(root,port,auth)=>http.createServer((q,r)=>{const u=new URL(q.url,'http://x');const a=Buffer.from((q.headers.authorization||'').replace(/^Basic /,''),'base64').toString().split(':')[1];if(auth&&!auth(a,u.pathname,/receive-pack/.test(q.url))){r.statusCode=401;return r.end()}
+const c=spawn('/usr/lib/git-core/git-http-backend',{env:{...process.env,GIT_PROJECT_ROOT:root,GIT_HTTP_EXPORT_ALL:'1',PATH_INFO:u.pathname,QUERY_STRING:u.search.slice(1),REQUEST_METHOD:q.method,CONTENT_TYPE:q.headers['content-type']||'',REMOTE_USER:'x',HTTP_TRANSFER_ENCODING:q.headers['transfer-encoding']||'',...(q.headers['content-length']?{CONTENT_LENGTH:q.headers['content-length']}:{})}});
+if(q.headers['content-length']||q.method==='GET')q.pipe(c.stdin);else{const l=[];q.on('data',x=>l.push(x)).on('end',()=>c.stdin.end(Buffer.concat(l)))}
+let b=Buffer.alloc(0),t=false;c.stdout.on('data',d=>{if(t)return r.write(d);b=Buffer.concat([b,d]);const i=b.indexOf('\r\n\r\n');if(i<0)return;t=true;for(const h of b.toString('latin1',0,i).split('\r\n')){const[k,...v]=h.split(': ');if(k==='Status')r.statusCode=+v[0].split(' ')[0];else r.setHeader(k,v.join(': '))}r.write(b.subarray(i+4))});c.stdout.on('end',()=>r.end());c.stderr.resume()}).listen(port)

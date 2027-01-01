@@ -285,6 +285,12 @@
       "regions": [
         "dub1"
       ]
+    },
+    "api/infra.js": {
+      "maxDuration": 300,
+      "regions": [
+        "dub1"
+      ]
     }
   },
   "redirects": [

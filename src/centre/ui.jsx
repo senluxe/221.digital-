@@ -13,7 +13,7 @@ async function appel(url, retour, body, raw, retry) {
   if (r.ok) return j;
   if (j.code === 'reauth' && reauth && !retry && await reauth()) return retour(true);
   if (j.code === 'auth') { vider(); onExpired(); }
-  throw Object.assign(new Error(j.code === 'reauth' ? 'Action annulée.' : j.error || 'Erreur ' + r.status), { code: j.code });
+  throw Object.assign(new Error(j.code === 'reauth' ? 'Action annulée.' : j.error || 'Erreur ' + r.status), { code: j.code, attendre: j.attendre });
 }
 export const api = (route, body, retry) => appel('/api/centre?c=' + route.replace('?', '&'), (x) => api(route, body, x), body, false, retry);
 /* Gestionnaire 221 Digital : serveur séparé, placé à côté du stockage du site */

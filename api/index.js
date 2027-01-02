@@ -124,7 +124,7 @@ module.exports = async (req, res) => {
       const who = sess.role + ':' + sess.id;
 
       if (route === 'auth/sessions' && req.method === 'GET') return send(res, 200, { ok: true, sessions: await auth.listSessions(sess) });
-      if (route === 'auth/history' && req.method === 'GET') { const h = await auth.history(); const cfg = await auth.getConfig(); return send(res, 200, { ok: true, ...h, config: { sessionDays: cfg.sessionDays || 7, maxFails: cfg.maxFails || 5, lockMinutes: cfg.lockMinutes || 15, hasViewer: !!cfg.viewerHash, updatedAt: cfg.updatedAt || null } }); }
+      if (route === 'auth/history' && req.method === 'GET') { const h = await auth.history(); const cfg = await auth.getConfig(); return send(res, 200, { ok: true, ...h, config: { sessionDays: cfg.sessionDays || 7, maxFails: cfg.maxFails || 5, lockMinutes: auth.minutes(cfg), hasViewer: !!cfg.viewerHash, updatedAt: cfg.updatedAt || null } }); }
       if (route === 'auth/revoke' && req.method === 'POST') { if (!needAdmin()) return; const b = await readJson(req, 2048); await auth.revokeSession(String(b.id || ''), sess); return send(res, 200, { ok: true, sessions: await auth.listSessions(sess) }); }
       if (route === 'auth/revoke-others' && req.method === 'POST') { if (!needAdmin()) return; await auth.revokeOthers(sess); return send(res, 200, { ok: true, sessions: await auth.listSessions(sess) }); }
       if (route === 'auth/logout-all' && req.method === 'POST') { if (!needAdmin()) return; await auth.revokeAll(req, res); return send(res, 200, { ok: true }); }
@@ -145,7 +145,7 @@ module.exports = async (req, res) => {
         if (!needAdmin()) return; const b = await readJson(req, 4096); const patch = {};
         if (b.sessionDays !== undefined) patch.sessionDays = [1, 7, 30].includes(+b.sessionDays) ? +b.sessionDays : 7;
         if (b.maxFails !== undefined) patch.maxFails = Math.min(10, Math.max(3, parseInt(b.maxFails, 10) || 5));
-        if (b.lockMinutes !== undefined) patch.lockMinutes = Math.min(120, Math.max(5, parseInt(b.lockMinutes, 10) || 15));
+        if (b.lockMinutes !== undefined) patch.lockMinutes = Math.min(120, Math.max(1, parseInt(b.lockMinutes, 10) || 3));
         if (b.viewerCode !== undefined) {
           if (b.viewerCode === '') patch.viewerHash = '';
           else { const p = auth.codeProblem(b.viewerCode); if (p) return fail(res, 400, p, 'weak'); const cfg = await auth.getConfig(); if (auth.verifyCode(b.viewerCode, cfg.hash)) return fail(res, 400, 'Le code lecteur doit différer du code principal.', 'same'); patch.viewerHash = auth.hashCode(b.viewerCode); }

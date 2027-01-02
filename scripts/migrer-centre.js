@@ -3,7 +3,7 @@
    La base visée est celle de l'environnement en cours (préproduction ou production). Sans base reliée, rien n'est fait. */
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const PRE = process.env.CC_PREPROD === '1', PROD = process.env.VERCEL_ENV === 'production' && !PRE;
-const FILES = ['001_centre.sql', '002_alertes_communication.sql', '004_connexion_un_code.sql', '005_espace_travail.sql', '006_perfectionnement.sql', '007_quotas_rappels.sql', '008_domaines_projets.sql', '009_passerelle.sql', '010_messages_annonces.sql', '011_espace_integre.sql', ...(PROD ? ['003_taches_serveur.sql'] : []), '012_infrastructure.sql', '013_essai.sql', '014_note_acces.sql', '015_controle.sql'];
+const FILES = ['001_centre.sql', '002_alertes_communication.sql', '004_connexion_un_code.sql', '005_espace_travail.sql', '006_perfectionnement.sql', '007_quotas_rappels.sql', '008_domaines_projets.sql', '009_passerelle.sql', '010_messages_annonces.sql', '011_espace_integre.sql', ...(PROD ? ['003_taches_serveur.sql'] : []), '012_infrastructure.sql', '013_essai.sql', '014_note_acces.sql', '015_controle.sql', '016_controle_vue.sql'];
 (async () => {
   const url = process.env.POSTGRES_URL; if (!process.env.VERCEL || !url) return console.log('Centre : aucune base reliée à cet environnement, étape ignorée.');
   if (PROD && process.env.VERCEL_GIT_COMMIT_REF !== 'main') return console.log('Centre : hors de main, étape ignorée.');

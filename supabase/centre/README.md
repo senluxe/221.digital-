@@ -29,6 +29,7 @@
 - `013_essai.sql` : essai réel de transfert, avec un dépôt et un site créés pour l’occasion.
 - `014_note_acces.sql` : note unique qui affiche le code réel de l’administration, lu dans le coffre chiffré.
 - `015_controle.sql` : consommation réelle par site et par page, domaines synchronisés, journal des domaines, optimisations.
+- `016_controle_vue.sql` : lecture résumée de la consommation pour le centre de contrôle.
 - Supprimer un domaine retire seulement sa fiche : le serveur n'a aucun accès en écriture chez un fournisseur.
 - Le registre public (RDAP) est lu à l'ajout, sur demande, puis chaque semaine. Un écart est montré, la date déclarée n'est jamais remplacée d'office.
 - Codes des clients : chiffres seulement. `access_mode` vaut `centre` (code créé ici), `existant` (la boutique avait déjà son code : il est enregistré tel quel, jamais remplacé) ou `interne`. Un projet `centre` sans code reçoit un code provisoire de la tâche régulière.

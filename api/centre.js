@@ -331,7 +331,7 @@ const admin = {
   },
   'POST me/session': async (c) => { const a = await A.admin(), days = int(c.body.days, 1, 90, 'Durée de session'), exp = new Date(Date.now() + days * 86400000); await D.upd('cc_admins', { id: a.id }, { session_hours: days * 24, updated_at: now() }); await D.upd('cc_admin_sessions', { id: c.session.id }, { expires_at: exp.toISOString() }); A.setCookie(c.res, A.C_ADMIN, A.cookies(c.req)[A.C_ADMIN], days * 86400, 'Strict'); await c.audit('admin.duree_session', null, { nom: days + ' jours' }); return { days }; },
 };
-Object.assign(admin, Q.routes(A), Ra.routes(), Dom.routes(), Com.routes(), Inf.routes(A), Na.routes());
+Object.assign(admin, Q.routes(A), Ra.routes(), Dom.routes(A), require('../lib/centre/controle').routes(A), Com.routes(), Inf.routes(A), Na.routes());
 /* Un identifiant de connexion ne peut désigner qu'un seul projet, corbeille comprise */
 async function prise(k, moi) { const l = await D.q('cc_projects', `or=(slug.eq.${D.e(k)},username.eq.${D.e(k)},login_key.eq.${D.e(k)})&select=id`); return l.some((x) => x.id !== moi); }
 /* Un projet sans aucun accès reçoit un code provisoire, tiré par le serveur et gardé dans le coffre. Un projet qui a déjà son propre accès n'est jamais touché. */

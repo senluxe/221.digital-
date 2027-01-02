@@ -10,7 +10,7 @@ const host = (u) => (u || '').replace(/^https:\/\/(www\.)?|\/$/g, '');
 const jours = (d, a) => d ? Math.round((Date.parse(d) - Date.parse(a)) / 864e5) : null;
 export const STAT = { actif: 'Actif', attente: 'En attente', suspendu: 'Suspendu', transfert: 'En transfert', expire: 'Expiré', a_verifier: 'À vérifier' };
 /* État affiché : le temps passe, la fiche non. Une date dépassée l'emporte toujours sur « Actif ». */
-export const etat = (d, a) => { const j = jours(d.expires_on, a); return j != null && j < 0 ? ['Expiré', 'bad'] : ['suspendu', 'expire'].includes(d.status) ? [STAT[d.status], 'bad'] : j != null && j <= 30 ? ['Expire bientôt', 'warn'] : d.status !== 'actif' ? [STAT[d.status], d.status === 'transfert' ? 'info' : 'warn'] : ['Actif', 'ok']; };
+export const etat = (d, a) => { const j = jours(d.expires_on, a); return (d.registry || {}).etat === 'introuvable' ? ['Non enregistré', 'bad'] : j != null && j < 0 ? ['Expiré', 'bad'] : ['suspendu', 'expire'].includes(d.status) ? [STAT[d.status], 'bad'] : j != null && j <= 30 ? ['Expire bientôt', 'warn'] : d.status !== 'actif' ? [STAT[d.status], d.status === 'transfert' ? 'info' : 'warn'] : ['Actif', 'ok']; };
 const prix = (d) => d.price == null ? null : Number(d.price).toLocaleString('fr-FR', { maximumFractionDigits: 2 }) + '\u00a0' + ({ XOF: 'F CFA', EUR: '€', USD: '$' }[d.currency] || d.currency);
 const LG = { hostinger: [siHostinger.path, '#673DE6'], vercel: [siVercel.path, 'currentColor'] };
 export function LogoF({ f, s = 40 }) { const B = f && LG[f.builtin]; return <span className="lgf" style={{ width: s, height: s }}>{B ? <svg viewBox="0 0 24 24" width={s * 0.5} height={s * 0.5} aria-hidden="true"><path d={B[0]} fill={B[1]} /></svg> : f && f.logo ? <img src={f.logo} alt="" /> : f ? <Avatar name={f.name} s={s} /> : <Building2 size={s * 0.46} aria-hidden="true" />}</span>; }
@@ -18,7 +18,7 @@ const ecart = (d) => { const r = d.registry || {}; return r.etat === 'ok' && r.e
 function Registre({ d, re }) {
   const app = useApp(), r = d.registry || {}; if (!r.etat) return <p className="d-reg"><CircleHelp size={15} />Pas encore vérifié au registre.</p>;
   if (r.etat === 'ok') { if (ecart(d) || (!d.expires_on && r.expire)) return <p className="d-reg warn"><CircleAlert size={15} /><span>Le registre indique le {dt(r.expire)}.</span><button type="button" className="lnk" onClick={async () => { try { await api('domaine/save', { ...d, expires_on: r.expire }); await re(); app.toast('Date reprise du registre'); } catch (e) { app.toast(e.message, 'bad'); } }}>Reprendre cette date</button></p>; return <p className="d-reg ok"><BadgeCheck size={15} />Date confirmée par le registre{d.checked_at ? ' ' + ago(d.checked_at) : ''}.</p>; }
-  return <p className={'d-reg ' + (r.etat === 'introuvable' ? 'warn' : '')}><CircleHelp size={15} /><span>{r.etat === 'introuvable' ? 'Aucun enregistrement trouvé au registre.' : `Date déclarée, à vérifier. ${r.raison}`}</span></p>;
+  return <p className={'d-reg ' + (r.etat === 'introuvable' ? 'warn' : '')}><CircleHelp size={15} /><span>{r.etat === 'introuvable' ? 'Ce nom n’existe pas au registre public : il n’est pas à vous, ou il a expiré.' : `Date déclarée, à vérifier. ${r.raison}`}</span></p>;
 }
 function Carte({ d, x, re }) {
   const app = useApp(), f = x.fournisseurs.find((y) => y.id === d.registrar_id), p = app.shop(d.project_id), [t, ton] = etat(d, x.aujourdhui), j = jours(d.expires_on, x.aujourdhui), an = j == null ? 0 : Math.max(0, Math.min(1, j / 365)), mod = () => app.dialog(<DomaineForm d={d} x={x} done={re} />);
